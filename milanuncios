@@ -1,0 +1,1571 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["requests==2.34.2", "yt-dlp==2026.11.23", "websockets==17.4"]
+# ///
+"""Milanuncios client for agents: the web app's own gateways + Stream Chat (logged-in session, no browser). Paced like a person. Run `milanuncios COMMAND --help`; coverage table in COVERAGE.md."""
+import argparse, base64, fcntl, hashlib, io, json, math, mimetypes, os, random, re, subprocess, sys, time, urllib.parse, uuid
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from datetime import datetime
+from email.utils import parsedate_to_datetime
+import requests
+
+CONFIG_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "milanuncios-cli/config")
+
+
+def read_config():
+    """Optional KEY=VALUE file with non-secret settings; the environment always wins over it."""
+    values = {}
+    try:
+        with open(CONFIG_FILE, encoding="utf-8") as f:
+            for line in f:
+                key, sep, value = line.strip().partition("=")
+                if sep and not key.startswith("#"):
+                    values[key.strip()] = value.strip().strip("\"'")
+    except OSError:
+        pass
+    return values
+
+
+CONFIG = read_config()
+
+
+def setting(key, default=""):
+    return os.environ.get(key) or CONFIG.get(key) or default
+
+
+VERSION = "2.2.0"
+SCHEMA = 2  # family envelope; 1 had error.code = the exit code (a number) and no data/error keys on some envelopes
+PROFILE = os.path.expanduser(setting("MILANUNCIOS_CHROME_PROFILE", "~/.config/google-chrome"))  # Chrome user-data dir holding the logged-in session
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+STREAM = "https://chat.stream-io-api.com"
+STREAM_KEY = "5b9z96hajbmh"  # public key in the web bundle (main.*.js STREAM_API_KEY, production)
+GWS = {k: f"https://{k}.gw.milanuncios.com" for k in ("classifieds", "contact", "personalisation", "products", "searchapi", "userprofiles", "payments", "trust", "shipping", "wallets", "stores", "promotions", "privacy", "authentication")}
+GWS["monolith"] = "https://www.milanuncios.com"  # legacy PHP API (/api/v2/..., /api/v3/...), same cookies
+DRY = True  # fail closed: every write only previews unless --confirm (and no --dry-run) is given
+JSON = False
+STAGES = []  # one entry per write request sent: {"request", "landed": True | False (4xx, nothing changed) | None (unknown)}
+PREVIEWS = []  # write requests a preview printed, reported by done()
+STATE = os.path.expanduser(setting("MILANUNCIOS_STATE", "~/.local/state/milanuncios"))  # shared clock + cool-down across processes
+DRIFT_WARNINGS = []
+ACTIVE_COMMAND = None
+CDP_PORT = setting("MILANUNCIOS_CDP_PORT", "9222")
+
+
+EXITS = {0: "ok or offline preview", 1: "local failure (bad local input, unexpected response shape)", 2: "usage", 3: "authentication: not logged in or session expired",
+         4: "response drift, upstream unavailable or rejected, or a write that may have landed (write_unverified: read it back, never retry)", 5: "STOP: HTTP 403/429 or captcha; cool-down stored, every later command halts"}
+SLUG = {1: "local_error", 2: "usage", 3: "auth", 4: "upstream_error", 5: "halted"}
+
+
+class CliError(Exception):
+    """Exit codes: see EXITS (family table, 28/11/2026)."""
+    def __init__(self, msg, code=1, http=None, hint=None, *, outcome=None):
+        super().__init__(msg); self.code, self.http, self.hint = code, http, hint
+        self.outcome = outcome
+
+
+def write_happened():
+    """True if any write landed, None if one may have landed, False if none did. A later rejection never hides an earlier landed write."""
+    states = [x["landed"] for x in STAGES]
+    return True if True in states else None if None in states else False
+
+
+def halt_until():
+    try: return float(open(os.path.join(STATE, "halt")).read())
+    except (OSError, ValueError): return 0.0
+
+
+@contextmanager
+def pace(*, from_end=False):
+    """Milanuncios blocks fast clients: one request at a time, 15-20 s apart (jittered), on a clock shared by every process. The flock is held through
+    the request, so the cool-down check and the request are atomic across processes; refuses (exit 5) while a 403/429/captcha cool-down runs."""
+    os.makedirs(STATE, exist_ok=True)
+    clock = os.path.join(STATE, "clock")
+    with open(clock, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)  # concurrent processes queue here
+        if time.time() < (until := halt_until()):
+            raise CliError(f"halted: Milanuncios blocked us; cool-down for another {int(until - time.time())} s", 5, None, f"wait until {datetime.fromtimestamp(until):%Y-%m-%d %H:%M:%S}, then try ONE read; if blocked again open milanuncios.com in Chrome and solve it by hand")
+        last = os.fstat(f.fileno()).st_mtime
+        if last + (gap := random.uniform(15, 20)) > time.time(): time.sleep(last + gap - time.time())
+        os.utime(clock)  # mtime = start of the latest request
+        try:
+            yield
+        finally:
+            if from_end:
+                os.utime(clock)
+
+
+def halt(secs):
+    """403/429/captcha: remember a cool-down for later processes (Retry-After as sent, no 6 h cap). Nothing is retried."""
+    secs = min(max(secs, 1), 30 * 86400)  # only to keep the timestamp representable; the error shows the applied wait
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, "halt"), "w") as f: f.write(str(time.time() + secs))
+    return secs
+
+
+def retry_after(r):
+    """Retry-After (seconds or HTTP date); anti-bot blocks carry none, so default to 1 h."""
+    ra = r.headers.get("Retry-After", "")
+    try: return float(ra)
+    except ValueError:
+        try: return parsedate_to_datetime(ra).timestamp() - time.time()
+        except (TypeError, ValueError): return 3600.0
+
+
+def preview(msg):
+    """msg = "METHOD URL [body or note]"; data.requests[] gets {method, url, body} like the rest of the family (body parsed when it is JSON)."""
+    method, url, body = (redact_text(msg).split(" ", 2) + ["", ""])[:3]
+    try: body = json.loads(body)
+    except ValueError: body = body or None
+    PREVIEWS.append({"method": method, "url": url, "body": body}); note("[dry-run] " + msg)
+
+
+def kv(items):
+    """KEY=VALUE pairs (repeatable flags) -> dict; anything else is a usage error."""
+    d = {}
+    for a in items:
+        if "=" not in a or a.startswith("="): raise CliError(f"invalid KEY=VALUE: {a!r}", 2)
+        k, v = a.split("=", 1); d[k] = v
+    return d
+
+
+def note(msg):
+    print(redact_text(msg), file=sys.stderr if JSON else sys.stdout)
+
+
+SECRET = re.compile(r"password|token|secret|authorization|cookie|card|iban|apikey|api_key|session", re.I)
+JWT = re.compile(r"eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*|(?i:Bearer)\s+(?!\[REDACTED)[\w.~+/=-]{16,}")
+HEADER = re.compile(r"authorization|cookie", re.I)  # header values are the WHOLE line: `Basic <t>`, `a=1; b=2; Path=/`
+KEYED = re.compile(r"""(?i)(?:\\*["'])?[\w-]*(?:password|token|secret|authorization|cookie|card|iban|apikey|api_key|session)[\w-]*(?:\\*["'])?\s*[:=]\s*(?:Bearer\s+)?""")
+
+
+def _span(s, i, line=False):
+    """End index of the value starting at s[i]: a balanced JSON/repr array or object, a quoted string, or a bare word (line=True: the rest of the line, for header values with spaces and `;`). Unterminated -> end of text."""
+    if i >= len(s): return i
+    if s[i] in "[{":
+        depth, q, j = 0, None, i
+        while j < len(s):
+            c = s[j]
+            if q:
+                if c == "\\": j += 1
+                elif c == q: q = None
+            elif c in "\"'": q = c
+            elif c in "[{": depth += 1
+            elif c in "]}":
+                depth -= 1
+                if depth == 0: return j + 1
+            j += 1
+        return len(s)
+    m = re.match(r"""\\*(["'])(?:\\.|(?!\1).)*(?:\1|$)""", s[i:], re.S)
+    if m: return i + m.end()
+    return i + len(re.match(r"[^\r\n]*" if line else r"""[^\s"'&,}\]]*""", s[i:]).group())
+
+
+def redact_text(s):
+    """Mask secrets inside free text (URLs with a query, error bodies, previews): the WHOLE value (string, array or object, any length) after a sensitive `key=` / `"key":`, plus bare JWTs."""
+    s = str(s); o = []; pos = 0
+    for m in KEYED.finditer(s):
+        if m.start() < pos: continue
+        o.append(s[pos:m.end()] + "[REDACTED]"); pos = _span(s, m.end(), bool(HEADER.search(m.group())))  # shortcut: a bare Authorization/Cookie value eats the rest of the line, so a `?cookie=x&page=2` loses `&page=2`; safe over informative
+    return JWT.sub("[REDACTED]", "".join(o) + s[pos:])
+
+
+def redact_body(text, limit=None):
+    """Redact an HTTP body: parse JSON and redact by structure first, else by text; truncate only AFTER redacting."""
+    try: text = json.dumps(redact(json.loads(text)), ensure_ascii=False)
+    except (ValueError, TypeError): text = redact_text(text)
+    return text[:limit] if limit else text
+
+
+def redact(value):
+    """Redact credential/payment/session fields recursively in everything the CLI prints, without changing the request that is sent."""
+    if isinstance(value, dict): return {k: "[REDACTED]" if SECRET.search(str(k)) else redact(v) for k, v in value.items()}
+    if isinstance(value, list): return [redact(v) for v in value]
+    if isinstance(value, str): return redact_text(value)
+    return value
+
+
+def emit(**body):
+    print(json.dumps({"schema_version": SCHEMA, "ok": True, "outcome": "ok", "exit_code": 0, "data": None, "error": None, **body}, ensure_ascii=False, indent=1))
+
+
+def out(data, lines=None, **extra):
+    """--json: {"schema_version":2,"ok":true,"outcome":"ok|preview","exit_code":0,"data":..,"error":null,"next_page":..}; text mode: the human lines."""
+    data = redact(data)
+    if DRIFT_WARNINGS: extra["warnings"] = DRIFT_WARNINGS.copy()
+    if JSON: emit(data=data, **extra)
+    else: print("\n".join(redact_text(l) for l in lines) if lines is not None else json.dumps(data, ensure_ascii=False, indent=1))
+    if not JSON:
+        for warning in DRIFT_WARNINGS:
+            print(f"warning: {warning}", file=sys.stderr)
+
+
+def done(msg, **data):
+    """Result of a write. A preview reports the requests it printed and how to execute them."""
+    if DRY:
+        if JSON: emit(outcome="preview", dry_run=True, data={"requests": PREVIEWS, "next_step": "add --confirm to execute"})
+        else: print("preview only, nothing was sent: add --confirm to execute")
+        return
+    out({"message": msg, **data}, [msg])
+
+
+def when(iso):
+    return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+# --- auth -----------------------------------------------------------------------------------------
+
+def chrome_cookies():
+    from yt_dlp.cookies import extract_cookies_from_browser
+    try:
+        jar = extract_cookies_from_browser("chrome", PROFILE)
+    except FileNotFoundError:
+        return {}
+    return {c.name: c for c in jar if c.domain.lstrip(".") in ("milanuncios.com", "www.milanuncios.com")}
+
+
+def asc_expiry(cookie):
+    if cookie is None:
+        return None
+    expiry = cookie.expires or None
+    # JWT claims are only a scheduling hint. The gateway still authenticates the read.
+    try:
+        _, payload, _ = cookie.value.split(".")
+        exp = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))).get("exp")
+        if type(exp) in (int, float) and 0 < exp < 253402300800:
+            return min(expiry, exp) if expiry is not None else exp
+    except (ValueError, AttributeError):
+        pass
+    return expiry
+
+
+def set_cookies(s, ck):
+    s.cookies.clear()
+    for k, cookie in ck.items():
+        s.cookies.set(k, cookie.value, domain=".milanuncios.com")
+    s.asc = ck.get("ASC")
+    s.asc_expires = asc_expiry(s.asc)
+
+
+@contextmanager
+def chrome_session():
+    try:
+        from . import publish_runtime
+    except ImportError:
+        import publish_runtime
+    publish_runtime.CDP = f"http://127.0.0.1:{CDP_PORT}"
+    try:
+        with publish_runtime.BrowserSession() as browser:
+            yield browser
+    except publish_runtime.RuntimeFailure as error:
+        if error.code == 5:
+            halt(retry_after(argparse.Namespace(headers={"Retry-After": error.retry_after or ""})))
+        code = 4 if error.code == 1 and write_happened() is None else error.code
+        raise CliError(str(error), code, error.http) from None
+
+
+def refresh_session(s):
+    """Let the web app rotate its credentials in an owned tab, then reload from Chrome."""
+    s.renew_session = False
+    old = s.asc.value if s.asc else None
+
+    def updated():
+        ck = chrome_cookies()
+        if "ma_uid" in ck and ck["ma_uid"].value == s.uid and "ASC" in ck and ck["ASC"].value != old:
+            if getattr(s, "browser", False):
+                s.asc = ck["ASC"]
+            else:
+                set_cookies(s, ck)
+            return True
+        return False
+
+    try:
+        with pace(from_end=True):
+            if updated():
+                return True
+            with chrome_session() as browser:
+                for _ in range(20):
+                    if updated():
+                        return True
+                    browser._wait(3)
+                    browser._check_challenge()
+                return updated()
+    except CliError as error:
+        if error.code != 3:
+            raise
+    return False
+
+
+NO_UID = "<my-user-id>"
+
+
+def later(key):
+    """Placeholder a network-free preview prints for a value only a read can supply; the read runs when executing."""
+    return f"<legacy-id-of:{urllib.parse.quote(str(key))}>"  # resolved by a read when executing; no spaces, so the URL stays one token
+RENEW_STEP = "Milanuncios rejected the short-lived ASC cookie. Open milanuncios.com/mis-anuncios/ in the configured Chrome to renew the web session, then rerun `doctor --live`"
+BROWSER_CMD = setting("MILANUNCIOS_BROWSER_CMD")  # optional command that starts that Chrome, shown in the login hint
+LOGIN_STEP = "log in to milanuncios.com in the Chrome profile at MILANUNCIOS_CHROME_PROFILE" + (f" (start it with `{BROWSER_CMD}`)" if BROWSER_CMD else "") + "; never with a password from the CLI"
+
+
+def web_session(anon=False):
+    """Cookie session + the headers the web app's gateway calls carry. anon=True: public reads (search, profiles, category data) work without a login."""
+    ck = chrome_cookies()
+    if "ma_uid" not in ck and not anon and not DRY: raise CliError("no Milanuncios session", 3, hint=LOGIN_STEP)  # a preview of a write that needs no read works offline with a placeholder id
+    s = requests.Session(); s.headers["User-Agent"] = UA
+    set_cookies(s, ck)
+    s.uid = ck["ma_uid"].value if "ma_uid" in ck else (None if anon else NO_UID)
+    s.renew_session = DRY
+    s.hdr = {**({"X-MA-User-Id": s.uid} if s.uid else {}), "X-MA-Client": "WEB", "X-Adevinta-Channel": "web-desktop", "x-adevinta-skip-csrf": "true", "Accept": "application/json, application/hal+json",
+             "Referer": "https://www.milanuncios.com/mis-anuncios/", "Origin": "https://www.milanuncios.com"}
+    return s
+
+
+def captcha(r):
+    """A captcha page, never a JSON answer that happens to contain the word."""
+    ctype = r.headers.get("content-type", "")
+    return "captcha" in ctype or ("html" in ctype and "captcha" in r.text[:300].lower())
+
+
+def schema_errors(value, schema, field="$", required=True):
+    if not required and value in (None, "", [], {}):
+        yield field, False
+        return
+    kinds = {"object": dict, "array": list, "string": str, "integer": int,
+             "number": (int, float), "null": type(None), "boolean": bool}
+    expected = schema.get("type")
+    if isinstance(expected, str):
+        expected = [expected]
+    if expected and not any(type(value) in (kinds[k] if isinstance(kinds[k], tuple) else (kinds[k],)) for k in expected):
+        yield field, required
+        return
+    if isinstance(value, dict):
+        required_keys = schema.get("required", ())
+        for key, rule in schema.get("properties", {}).items():
+            path = f"{field}.{key}"
+            if key in value:
+                yield from schema_errors(value[key], rule, path, required and key in required_keys)
+            else:
+                yield path, required and key in required_keys
+    if isinstance(value, list) and "items" in schema:
+        for idx, item in enumerate(value):
+            yield from schema_errors(item, schema["items"], f"{field}[{idx}]", required)
+
+
+def validate_read(url, data):
+    if ACTIVE_COMMAND is None or ACTIVE_COMMAND == "request":
+        return
+    target = urllib.parse.urlsplit(url)
+    key = f"{target.hostname.split('.')[0]} {target.path}"
+    for route, schema in READ_SCHEMAS.items():
+        if re.fullmatch(route, key):
+            for path, required in schema_errors(data, schema):
+                message = f"{ACTIVE_COMMAND}: response drift at {path}"
+                if required:
+                    raise CliError(message, 4, hint="run `milanuncios drift` and check the referenced route against the current web app", outcome="drift")
+                if message not in DRIFT_WARNINGS:
+                    DRIFT_WARNINGS.append(message)
+            return
+
+
+READ_SCHEMAS = json.loads((Path(__file__).resolve().parent / "docs" / "read-schemas.json").read_text())
+
+
+def send(s, method, url, **kw):
+    """Paced request. 403/429/captcha -> STOP (exit 5, never retried). Non-2xx -> CliError. Writes are only printed under --dry-run when `write=True`.
+    Only GETs follow redirects: a 307/308 would replay a write's method and body outside this gate."""
+    write = kw.pop("write", False); raw = kw.pop("raw", False); redirects = kw.pop("redirects", method == "GET")
+    if write and DRY:  # the whole request: query kept, body untruncated, form fields and file names shown
+        body = kw["json"] if "json" in kw else {**(kw.get("data") or {}), **{k: v[0] for k, v in (kw.get("files") or {}).items()}} or ""
+        preview(f"{method} {url} " + json.dumps(redact(body), ensure_ascii=False)); return None
+    if getattr(s, "uid", None) == NO_UID: raise CliError("no Milanuncios session", 3, hint=LOGIN_STEP)  # placeholder session: only write previews may run
+    what = f"{method} {url.split('?')[0]}"
+    host = urllib.parse.urlsplit(url).hostname or ""
+    gateway = host == "milanuncios.com" or host.endswith(".milanuncios.com")
+    renewable = (gateway and not write and getattr(s, "uid", None)
+                 and getattr(s, "renew_session", False))
+    expires = getattr(s, "asc_expires", None)
+    if renewable and expires is not None and expires <= time.time() + 60:
+        refresh_session(s)
+    with pace():
+        if write: STAGES.append(stage := {"request": what, "landed": None})
+        try:
+            r = s.request(method, url, timeout=30, allow_redirects=method == "GET" and redirects, **kw)
+        except requests.RequestException as e:
+            raise CliError(f"{what}: network error ({type(e).__name__})" + ("; the write may have landed" if write else ""), 4)
+        if write and 200 <= r.status_code < 300: stage["landed"] = True
+        elif write and 400 <= r.status_code < 500 and r.status_code != 408: stage["landed"] = False  # rejected: nothing changed
+        if r.status_code in (403, 429) or captcha(r):
+            secs = halt(retry_after(r))
+            raise CliError(f"STOP: {what} -> HTTP {r.status_code} (rate limit / captcha); cool-down {int(secs)} s (Retry-After {r.headers.get('Retry-After') or 'absent, 1 h default'})", 5, r.status_code, "wait for the cool-down shown by `milanuncios doctor`, then try one read")
+    if r.status_code == 401:
+        if renewable and s.renew_session and refresh_session(s):
+            return send(s, method, url, raw=raw, redirects=redirects, **kw)
+        hint = RENEW_STEP if gateway and getattr(s, "uid", None) else LOGIN_STEP
+        if host == urllib.parse.urlsplit(STREAM).hostname:
+            hint = "run `milanuncios inbox` to acquire a fresh chat token; if that fails, run `milanuncios doctor --live`"
+        raise CliError(f"{what}: HTTP 401", 3, 401, hint)
+    if not 200 <= r.status_code < 300:
+        raise CliError(f"{what}: HTTP {r.status_code} {redact_body(r.text, 200)}", 4, r.status_code)
+    if raw: return r
+    try: data = r.json() if r.content else {}
+    except ValueError: data = {"_text": redact_body(r.text, 500)}
+    if not write: validate_read(url, data)
+    return data
+
+
+def gw(s, method, service, path, **kw):
+    kw["headers"] = {**s.hdr, **kw.get("headers", {})}
+    return send(s, method, f"{GWS[service]}{path}", **kw)
+
+
+def stream_session(s):
+    """Stream chat JWT from POST /v1/chat/session-token, cookie-authenticated like the web."""
+    tok = gw(s, "POST", "contact", "/v1/chat/session-token", json={"userId": s.uid})["sessionToken"]
+    st = requests.Session(); st.headers.update({"User-Agent": UA, "Authorization": tok, "stream-auth-type": "jwt", "Origin": "https://www.milanuncios.com", "Referer": "https://www.milanuncios.com/"})
+    st.params = {"api_key": STREAM_KEY, "user_id": s.uid}; st.uid = s.uid
+    return st
+
+
+# --- doctor / account -----------------------------------------------------------------------------
+
+def doctor(args):
+    """Offline unless --live: reads local files only (cookie DB, state dir), never prints a value, never logs in. --live checks the private profile using the shared read renewal."""
+    rep = {"version": VERSION, "gate": "every write previews offline unless --confirm ", "auth_source": "none",
+           "credential_names": ["ma_uid", "ASC", "ma_refresh_token", "MILANUNCIOS_CHROME_PROFILE", "MILANUNCIOS_CDP_PORT"], "exit_codes": EXITS, "config": {"file": CONFIG_FILE, "exists": os.path.isfile(CONFIG_FILE)}, "chrome_profile": PROFILE, "chrome_profile_exists": os.path.isdir(PROFILE),
+           "login": {"present": False, "uid_present": False, "asc_present": False, "asc_expires": None}, "paths": {"state_dir": STATE, "docs": str(Path(__file__).resolve().parent / "docs")},
+           "pacing": "15-20 s between requests, shared clock", "halt": {"active": time.time() < halt_until(), "until": datetime.fromtimestamp(halt_until()).isoformat(timespec="seconds") if halt_until() else None},
+           "live": None, "user": None, "missing_setup": []}
+    try:
+        jar = chrome_cookies()
+        rep["auth_source"] = "chrome-session" if "ma_uid" in jar else "none"
+        expires = asc_expiry(jar.get("ASC"))
+        rep["login"] = {"present": "ma_uid" in jar, "uid_present": "ma_uid" in jar, "asc_present": "ASC" in jar,
+                        "asc_expires": datetime.fromtimestamp(expires).isoformat(timespec="minutes") if expires else None}
+        if "ma_uid" not in jar: rep["missing_setup"].append(LOGIN_STEP)
+    except FileNotFoundError:
+        rep["missing_setup"].append(LOGIN_STEP)  # no Chrome cookie DB in that profile yet
+    except Exception as e:
+        rep["missing_setup"].append(f"cookie source unreadable ({type(e).__name__})")
+    if rep["halt"]["active"]: rep["missing_setup"].append("cool-down active after a 403/429/captcha: wait, then try one read")
+    if args.live:
+        s = web_session()
+        p = gw(s, "GET", "userprofiles", f"/v1/users/{s.uid}/profiles/private", redirects=False)
+        rep["live"] = "reachable"
+        rep["user"] = {"id": p["id"], "name": p["name"]}
+    if rep["missing_setup"]: rep["next_step"] = rep["missing_setup"][0]
+    out(rep, [f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in rep.items()])  # offline doctor reports state and exits 0, like the rest of the family
+
+
+def shape(v, depth=2, at=""):
+    """Key paths of a JSON value down to `depth` levels; list items are merged under `[]`."""
+    if depth == 0: return set()
+    if isinstance(v, list): return set().union(*(shape(x, depth, at + "[]") for x in v)) if v else {at + "[]"}
+    if isinstance(v, dict): return set().union(*({at + "." + k} | shape(x, depth - 1, at + "." + k) for k, x in v.items()))
+    return set()
+
+
+DRIFT_SHAPE = Path(__file__).resolve().parent / "docs" / "drift-shape.json"
+
+
+def drift(s, args):
+    """Live web bundle (main.*.js + webpack chunk map of the home page) vs the last one seen, plus the key shape of one public search vs docs/drift-shape.json.
+    Two paced anonymous GETs with --live (--record rewrites the reference shape after a deliberate update); offline it checks the saved references."""
+    if not args.live:
+        if args.record: raise CliError("--record needs --live", 2)
+        docs = Path(__file__).resolve().parent / "docs"
+        try:
+            keys = json.loads(DRIFT_SHAPE.read_text())["keys"]
+            rows = [r for r in (l.rstrip("\n").split("\t") for l in open(docs / "inventory.tsv", encoding="utf-8")) if len(r) > 6 and r[6] == "site"]
+        except (OSError, ValueError, KeyError): raise CliError("docs/drift-shape.json or docs/inventory.tsv missing or unreadable", 1)
+        if not keys or not rows: raise CliError("docs/drift-shape.json or docs/inventory.tsv is empty: nothing to check", 1)
+        mapped = {n for r in rows for n in r[4].split(",") if n not in ("", "-")}
+        commands = set(command_parsers()) - LOCAL_COMMANDS
+        data = {"live": False, "routes": len(rows), "reference_keys": len(keys), "inventory_commands_missing": sorted(mapped - commands), "commands_not_in_inventory": sorted(commands - mapped)}
+        data["drift"] = bool(data["inventory_commands_missing"] or data["commands_not_in_inventory"])
+        return out(data, [f"{len(rows)} routes checked against {len(commands)} commands: " + ("DRIFT, rebuild the inventory (COVERAGE.md)" if data["drift"] else "consistent") + "; `drift --live` compares with the site"])
+    try: before = json.load(open(os.path.join(STATE, "version.json")))
+    except (OSError, ValueError): before = None
+    page = send(s, "GET", "https://www.milanuncios.com/", raw=True).text
+    main_js = (re.search(r"/spa/(main\.[0-9a-f]+\.js)", page) or [None, None])[1]
+    chunk_map = re.search(r"\{[^{}]*\}\[e\]\+\"\.js\"", page)
+    now = {"main": main_js, "chunks_sha256": chunk_map and hashlib.sha256(chunk_map.group().encode()).hexdigest(), "seen_at": datetime.now().isoformat(timespec="seconds")}
+    if not main_js or not chunk_map:  # a changed page is drift, not an upstream error
+        return out({"live": True, "previous": before, "drift": True, "reason": "home page carries no main bundle or chunk map"}, ["DRIFT: home page carries no main bundle or chunk map"])
+    with open(os.path.join(STATE, "version.json"), "w") as f: json.dump(now, f)
+    response = gw(s, "GET", "searchapi", "/v1/listing?" + urllib.parse.urlencode({"text": "bicicleta", "sort": "date", "page": 1}))
+    live = shape(response)
+    reference = json.loads(DRIFT_SHAPE.read_text())
+    if args.record:
+        reference.update(command="search bicicleta", recorded_at=now["seen_at"], keys=sorted(live))
+        DRIFT_SHAPE.write_text(json.dumps(reference, indent=1) + "\n")
+    saved = set(reference["keys"])
+    # send() has already validated required fields on the live response.
+    data = {"live": True, "bundle": now, "previous": before, "bundle_changed": bool(before) and (before.get("main"), before.get("chunks_sha256")) != (now["main"], now["chunks_sha256"]),
+            "read": {"command": "search", "reference": str(DRIFT_SHAPE.name), "missing_keys": [], "optional_missing_keys": sorted(saved - live), "new_keys": sorted(live - saved)}}
+    data["drift"] = data["bundle_changed"]
+    out(data, [f"bundle {main_js} chunks {now['chunks_sha256'][:12]}" + (", CHANGED" if data["bundle_changed"] else ", unchanged" if before else ", first record"),
+               f"search shape: {len(data['read']['optional_missing_keys'])} optional keys absent, {len(data['read']['new_keys'])} new vs reference"])
+
+
+def me(s, args):
+    p = gw(s, "GET", "userprofiles", f"/v1/users/{s.uid}/profiles/private")
+    c = gw(s, "GET", "classifieds", f"/v1/users/{s.uid}/classifieds/count")["classifiedsCount"]
+    b = gw(s, "GET", "products", f"/v2/accounts/{s.uid}/balance")
+    out({"profile": p, "ads": c, "balance": b}, [f"{p['name']} ({p['id']}) {p.get('sellerType')} | ads {c} | balance {b}"])
+
+
+def profile(s, args):
+    p = gw(s, "GET", "userprofiles", f"/v1/users/{args.id}/profiles/public")
+    out(p, [f"{p.get('name')} ({p['id']}) {p.get('sellerType')} since {p.get('memberSince')} {p.get('location', {}).get('city')}"])
+
+
+def request(s, args):
+    """Raw escape hatch: GET only (writes have named commands). SERVICE is one of the gateway names in GWS (classifieds, contact, personalisation, products, searchapi, userprofiles, payments, trust, shipping, wallets, stores, promotions, privacy, authentication, monolith)."""
+    if args.service not in GWS: raise CliError(f"unknown service {args.service}; one of {', '.join(GWS)}", 2)
+    out(gw(s, "GET", args.service, args.path if args.path.startswith("/") else "/" + args.path))
+
+
+# --- search / ads ---------------------------------------------------------------------------------
+
+def ad_row(a):
+    price = a.get("price")
+    cash = price.get("cash") if isinstance(price, dict) else None
+    url = a.get("url")
+    return {"id": a["id"], "title": a["title"], "price": cash.get("value") if isinstance(cash, dict) else None,
+            "location": ((a.get("location") or {}).get("city") or {}).get("name"), "seller_id": a.get("authorId"), "seller": a.get("authorName"),
+            "type": a.get("type"), "url": "https://www.milanuncios.com" + url if isinstance(url, str) and url else None,
+            "published": a.get("publicationDate")}
+
+
+def search(s, args):
+    p = {"text": args.text, "sort": args.order, "page": args.page}
+    for k, v in (("priceFrom", args.min_price), ("priceTo", args.max_price), ("category", args.category), ("province", args.province)):
+        if v is not None: p[k] = v
+    if args.shippable: p["isShippable"] = "true"
+    p.update(kv(args.param))
+    d = gw(s, "GET", "searchapi", "/v1/listing?" + urllib.parse.urlencode(p))
+    rows = [ad_row(a) for a in d.get("ads", [])]  # fixed pages of 30: never trimmed, so no row is lost between --page values
+    pg = d.get("pagination")
+    pg = pg if isinstance(pg, dict) else {}
+    hits = pg.get("totalHits")
+    total = hits.get("value") if isinstance(hits, dict) else None
+    out(rows, [f"{r['price']}  {r['title'][:70]}\n      {r['id']} {r['seller']} {r['url']}" for r in rows] + [f"{len(rows)} of {total} (page {pg.get('page')})"],
+        next_page=args.page + 1 if type(total) is int and args.page * 30 < total else None, total=total)
+
+
+def ads(s, args):
+    d = gw(s, "GET", "classifieds", f"/v3/users/{s.uid}/classifieds?" + urllib.parse.urlencode({"page": args.page, "resultsPerPage": args.limit, "status": args.status, **({"keyword": args.keyword} if args.keyword else {})}))["ads"]
+    rows = [{"id": a["id"], "legacy_id": a.get("legacyId"), "title": a["title"], "price": a.get("price"), "status": a["status"], "reserved": a.get("reservedStatus"), "expires": a.get("expiresAt"), "photos": len(a.get("media", {}).get("images", [])), "category": a.get("category")} for a in d]
+    out(rows, [f"{r['legacy_id']} {r['status']:<7} {r['price']}  {r['title']}  [{r['reserved']}]\n      uuid {r['id']}  photos {r['photos']}  expires {r['expires']}" for r in rows] + [f"{len(rows)} ads ({args.status})"], next_page=args.page + 1 if len(rows) >= args.limit else None)
+
+
+def ads_count(s, args):
+    c = gw(s, "GET", "classifieds", f"/v1/users/{s.uid}/classifieds/count")["classifiedsCount"]; out(c, [json.dumps(c)])
+
+
+def iter_ads(s, statuses=("ACTIVE", "PAUSED", "PENDING")):
+    """Every ad of mine, status by status, page by page (50 per page) until a short page."""
+    for st in statuses:
+        page = 1
+        while True:
+            rows = gw(s, "GET", "classifieds", f"/v3/users/{s.uid}/classifieds?" + urllib.parse.urlencode({"page": page, "resultsPerPage": 50, "status": st}))["ads"]
+            yield from rows
+            if len(rows) < 50: break
+            page += 1
+
+
+def lid_of(row):
+    """Legacy id of an ad row; a just-created ad has none yet and the legacy-id routes would hit `/None/`."""
+    if not row.get("legacyId"): raise CliError(f"ad {row['id']} has no legacy id yet (just created?); wait a minute and read `milanuncios ads` again", 2)
+    return str(row["legacyId"])
+
+
+def legacy_id(s, ad_id):
+    """The ad management API takes the numeric legacy id; accept it directly or resolve an ad uuid / title part from `ads`."""
+    if str(ad_id).isdigit(): return str(ad_id)
+    hits = [a for a in iter_ads(s) if ad_id == a["id"] or ad_id.lower() in a["title"].lower()]
+    if len(hits) != 1: raise CliError(f"{len(hits)} ads of mine match {ad_id!r} (see `milanuncios ads`)", 2)
+    return lid_of(hits[0])
+
+
+def media(s, args):
+    out(gw(s, "GET", "classifieds", f"/api/v1/classifieds/{legacy_id(s, args.id)}/media"))
+
+
+def activation_requirements(s, args):
+    out(gw(s, "GET", "classifieds", f"/v1/classifieds/{args.id}/activation-requirements"))
+
+
+def ad_status(s, args):
+    """pause / activate (PUT status/PAUSED|ACTIVE) and reserve / release (POST status/reserve|release). Activating publishes the ad: Ask-first. Verified by reading the ad back."""
+    c = args.cmd
+    lid = later(args.id) if DRY and not str(args.id).isdigit() else legacy_id(s, args.id)  # preview: no lookup read
+    method, seg = {"pause": ("PUT", "PAUSED"), "activate": ("PUT", "ACTIVE"), "reserve": ("POST", "reserve"), "release": ("POST", "release")}[c]
+    gw(s, method, "classifieds", f"/api/v1/classifieds/{lid}/status/{seg}", json={}, write=True)
+    if not DRY:
+        st = {"pause": ("status", "PAUSED"), "activate": ("status", "ACTIVE"), "reserve": ("reservedStatus", "RESERVED"), "release": ("reservedStatus", "RELEASED")}[c]
+        ad = next((a for a in iter_ads(s) if str(a.get("legacyId")) == lid), None)  # any status: reserving an ACTIVE ad must be found too
+        if not ad or ad.get(st[0]) != st[1]: raise CliError(f"{c} was accepted (2xx) but ad {lid} does not show {st[0]}={st[1]}: the write was probably applied, check `milanuncios ads` before repeating it", 4)
+    done(f"{c} {lid}: ok", id=lid)
+
+
+def listing_show(s, args):
+    """Task: one of my ads (any status) as `ads` lists it; its photos are the row's own media.images."""
+    out({"ad": own_ad(s, args.id)})
+
+
+def listing_stats(s, args):
+    """Task: the ad's visit statistics, the route the web's stats page reads (StatsV2: users/{me}/classifieds/{id}/stats)."""
+    out(gw(s, "GET", "classifieds", f"/v2/users/{s.uid}/classifieds/{legacy_id(s, args.id)}/stats"))
+
+
+def listing_renew(s, args):
+    """Task: the web's «renovar» (AdManagement renewAd: POST products v3/classifieds/{id}/renew, no body); 422 = the site refused it.
+    Same ad id as the other ad-management calls (legacy id); never executed live by this CLI's author."""
+    lid = later(args.id) if DRY and not str(args.id).isdigit() else legacy_id(s, args.id)  # preview: no lookup read
+    gw(s, "POST", "products", f"/v3/classifieds/{lid}/renew", write=True)
+    done(f"renew {lid}: ok", id=lid)
+
+
+def deliveries(s, args):
+    args.cmd, args.param = "shipping-buyer-offers" if args.buyer else "shipping-seller-offers", []
+    table_read(s, args)
+
+
+def blocked_categories(s, args):
+    out(gw(s, "GET", "classifieds", f"/api/v1/users/{s.uid}/classifieds/blockedCategories"))
+
+
+# --- create / edit / delete / photos (bodies captured from the web form, 24/10/2026; see COVERAGE.md) ------------
+
+def own_ad(s, key, rows=None):
+    """Full row of one of my ads (any status, every page): exact legacy id / uuid first, else a UNIQUE part of the title. Ambiguous or missing -> usage error, never a guess."""
+    key = str(key); rows = list(iter_ads(s)) if rows is None else rows
+    exact = [a for a in rows if key in (a["id"], str(a.get("legacyId")))]  # a just-created ad has no legacyId yet (the old KeyError)
+    hits = exact or ([a for a in rows if key.lower() in a["title"].lower()] if not key.isdigit() else [])
+    if len(hits) != 1:
+        raise CliError(f"{len(hits)} ads of mine match {key!r}" + "".join(f"\n  {a.get('legacyId')} {a['status']} {a['title']}" for a in hits[:10]) + " (use the legacy id from `milanuncios ads`)", 2)
+    return hits[0]
+
+
+def editable(row, what):
+    """The site answers 2xx and changes nothing on paused ads (verified 24/10): refuse before writing."""
+    if not (row["status"] == "ACTIVE" or row["status"].startswith("PENDING")):
+        raise CliError(f"{what}: ad {row.get('legacyId')} is {row['status']}; the site only applies it to ACTIVE/PENDING ads (a PAUSED ad answers 2xx and ignores the change)", 2, hint="activate it first (publishes: Ask-first)")
+
+
+def ad_body(s, ad_id, row, a):
+    """Body of POST /api/v2/classifieds and PUT /api/v2/classifieds/{uuid}: the shape the web form sends (captured live)."""
+    loc = dict(row["location"]); loc = {"locality": {"id": loc["locality"]["id"]}, "province": {"id": loc["province"]["id"]}, **({"geoLocation": loc["geoLocation"]} if loc.get("geoLocation") else {}), **({"street": loc["street"]} if loc.get("street") else {})}
+    b = {"adId": ad_id, "userId": s.uid, "category": row["category"], "transactionType": row.get("transactionType", "OFFER"), "title": row["title"], "description": row["description"], "price": row["price"],
+         "location": loc, "packageWeight": a.weight or row.get("packageWeight") or "NONE", "itemCondition": row.get("itemCondition", "BRAND_NEW")}
+    for k, v in (("title", a.title), ("description", a.description), ("price", a.price), ("itemCondition", a.condition), ("category", a.category)):
+        if v is not None: b[k] = v
+    if b["price"] is not None and float(b["price"]) == int(float(b["price"])): b["price"] = int(float(b["price"]))
+    return b
+
+
+def ad_edit(s, args):
+    """PUT /api/v2/classifieds/{uuid} with the full body (fields you do not pass keep their current value), then read the ad back."""
+    if DRY:  # network-free: the full body merges these fields into the ad as read when executing
+        changes = {k: v for k, v in (("title", args.title), ("description", args.description), ("price", args.price), ("itemCondition", args.condition), ("category", args.category), ("packageWeight", args.weight)) if v is not None}
+        preview(f"PUT {GWS['classifieds']}/api/v2/classifieds/<uuid-of:{urllib.parse.quote(str(args.id))}> " + json.dumps({**changes, "<other fields>": "current values, read when executing"}, ensure_ascii=False)); return done("")
+    row = own_ad(s, args.id); editable(row, "ad-edit")
+    body = ad_body(s, row["id"], row, args)
+    gw(s, "PUT", "classifieds", f"/api/v2/classifieds/{row['id']}", json=body, write=True)
+    if not DRY:
+        same = lambda k: float(back[k]) == float(body[k]) if k == "price" else str(back.get(k)).strip().lower() == str(body[k]).strip().lower()  # the site upper-cases titles
+        for _ in range(5):  # the listing lags the write by a few seconds
+            time.sleep(3); back = own_ad(s, row["id"])
+            bad = [k for k in ("title", "description", "price", "itemCondition", "category") if not same(k)]
+            if not bad: break
+        if bad: raise CliError(f"edit returned 2xx but the ad does not show the new {', '.join(bad)}", 4)
+    done(f"ad-edit {row.get('legacyId')}: ok", id=row["id"])
+
+
+def create_category(s, value):
+    if str(value).isdigit(): return int(value)
+    kind, sep, brand = value.partition("/")
+    if kind.lower() != "phones" or not sep or not brand:
+        raise CliError("--category needs a numeric category ID or phones/BRAND", 2)
+    r = send(s, "GET", "https://www.milanuncios.com/publicar-anuncios-gratis/vender-movil", raw=True)
+    from html.parser import HTMLParser
+    class Brands(HTMLParser):
+        def __init__(self): super().__init__(); self.current = None; self.links = []; self.text = []
+        def handle_starttag(self, tag, attrs):
+            if tag == "a": self.current = dict(attrs).get("href"); self.text = []
+        def handle_data(self, data):
+            if self.current: self.text.append(data)
+        def handle_endtag(self, tag):
+            if tag == "a" and self.current:
+                self.links.append(("".join(self.text).strip(), self.current)); self.current = None
+    parser = Brands(); parser.feed(r.text)
+    hits = [urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).get("c", [None])[0]
+            for name, url in parser.links if name.casefold() == brand.casefold()]
+    if len(hits) != 1 or not str(hits[0]).isdigit():
+        raise CliError(f"no unique phone brand {brand!r} in the site's current category selector; use a numeric ID", 2)
+    return int(hits[0])
+
+
+def create_fields(s, category, *, for_write=True):
+    form = gw(s, "GET", "classifieds", f"/v2/form/pta/{category}?formVersion=14&isEdit=false")["form"]
+    def walk(fields):
+        for field in fields:
+            children = field.get("fields")
+            if children and (for_write or isinstance(children, list)):
+                yield from walk(children)
+            elif for_write or (isinstance(field.get("id"), str) and field["id"]):
+                yield field
+    return {f["id"]: f for f in walk(form["fields"])}
+
+
+def create_options(s, args):
+    category = create_category(s, args.category)
+    out({"category": category, "fields": create_fields(s, category, for_write=False)})
+
+
+def validate_create(body, fields, extra):
+    # This CLI supports the offer/hand-delivery form; unfamiliar required fields fail closed.
+    values = {**body, "geolocation": body["location"], "deliveryType": "IN_PERSON", "sellerType": "PRIVATE"}
+    for key in extra:
+        if key not in fields or key in body or key not in ("color", "size", "make", "makeId", "model", "modelId", "storage", "storageCapacity"):
+            raise CliError(f"unsupported --attr {key}; inspect listing options for this category", 2)
+    values.update(extra)
+    for key, field in fields.items():
+        value = values.get(key, field.get("value"))
+        if field.get("disabled"): continue
+        if field.get("required") and value in (None, "", []):
+            raise CliError(f"category requires {key}: supply its flag or --attr {key}=VALUE (see listing options)", 2)
+        if value is None: continue
+        options = [o["value"] for o in field.get("datalist", [])]
+        if options and str(value) not in options: raise CliError(f"invalid {key}; allowed: {', '.join(options)}", 2)
+        for constraint in field.get("constraints", []):
+            for prop, limit in constraint.get("property", {}).items():
+                bad = (prop == "maxlength" and len(str(value)) > int(limit) or
+                       prop == "minlength" and len(str(value)) < int(limit) or
+                       prop == "max" and float(value) > float(limit) or
+                       prop == "min" and float(value) < float(limit))
+                if bad: raise CliError(f"{key}: {constraint['message']}", 2)
+    body.update(sellerType="PRIVATE", **extra)
+
+
+def ad_create(s, args):
+    """Preview (default, network-free): prints the draft / upload / create requests and content_sha256, which binds every input, the photo bytes and
+    this code. --confirm publishes ONE ad publicly and requires --approval-digest = that content_sha256 (the user's yes for that exact content); it then
+    reads the form and my ads, validates, refuses duplicates and only then writes."""
+    photos = []
+    for path in args.photo:
+        file = Path(path).resolve()
+        if not file.is_file(): raise CliError(f"photo not found: {file}", 2)
+        photos.append((str(file), hashlib.sha256(file.read_bytes()).hexdigest()))
+    if not photos or len(photos) > 9: raise CliError("supply between 1 and 9 --photo files", 2)
+    inputs = {k: getattr(args, k) for k in ("category", "title", "description", "price", "condition", "weight", "like", "draft_id")} | {"attr": kv(args.attr)}
+    binding = {"inputs": inputs, "photos": photos, "cli": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+               "runtime": hashlib.sha256(Path(__file__).resolve().with_name("publish_runtime.py").read_bytes()).hexdigest()}
+    digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
+    if DRY:
+        category = int(args.category) if args.category.isdigit() else f"<category-id-of:{args.category}>"
+        if not args.draft_id: preview(f"POST {GWS['classifieds']}/api/v2/classifieds/draft " + json.dumps({"userId": "<me>", "categoryId": str(category)}))
+        for index, (path, _) in enumerate(photos, 1):
+            preview(f"POST {GWS['classifieds']}/v3/ad-media/draft userId=<me> media={path} (photo {index})")
+        body = {"adId": args.draft_id or "<draft-id>", "userId": "<me>", "category": category, "transactionType": "OFFER",
+                "title": args.title, "description": args.description, "price": args.price, "itemCondition": args.condition,
+                "packageWeight": args.weight, "sellerType": "PRIVATE", **kv(args.attr), "location": f"<location of {args.like!r} or my newest active ad, read when executing>",
+                "images": {"images": [{"id": f"<media-{n}>", "sorting": n} for n in range(1, len(photos) + 1)]}}
+        preview(f"POST {GWS['classifieds']}/api/v2/classifieds " + json.dumps(body, ensure_ascii=False))
+        return out({"dry_run": True, "method": "POST", "url": GWS["classifieds"] + "/api/v2/classifieds", "body": body, "photos": len(photos), "requests": PREVIEWS,
+                    "content_sha256": digest, "next_step": f"on the user's yes: add --confirm --approval-digest {digest}"}, outcome="preview")
+    if not args.approval_digest: raise CliError("ad-create --confirm needs --approval-digest: the content_sha256 of the approved preview", 2)
+    if args.approval_digest != digest: raise CliError("approved content changed (inputs, photos or CLI code); nothing was published", 2)
+    category = create_category(s, args.category)
+    fields = create_fields(s, category)
+    rows = list(iter_ads(s))
+    duplicates = [a for a in rows if (str(a.get("category")) == str(category) and a.get("title", "").casefold() == args.title.casefold()) or (args.draft_id and a["id"] == args.draft_id)]
+    if duplicates: raise CliError(f"matching ad already exists: {duplicates[0]['id']} / {duplicates[0].get('legacyId')}; inspect it before creating another", 4)
+    like = own_ad(s, args.like, rows) if args.like else next((a for a in rows if a["status"] in ("ACTIVE", "PAUSED")), None)
+    if not like: raise CliError("no existing ad to copy the location from; supply --like", 2)
+    row = {"category": category, "title": args.title, "description": args.description, "price": args.price, "location": like["location"], "itemCondition": args.condition}
+    body = ad_body(s, args.draft_id or "<draft-id>", row, argparse.Namespace(title=None, description=None, price=None, condition=None, category=None, weight=args.weight))
+    validate_create(body, fields, kv(args.attr))
+    # --confirm publishes directly, no approval button: an ad is the user's own sale and reversible (pause/delete)
+    evidence = Path(STATE) / "publish-evidence"  # outside the repo: a receipt is state, not code
+    evidence.mkdir(parents=True, exist_ok=True)
+    result_path = evidence / f"{digest[:12]}.json"
+    record = {"state": "started", "content_sha256": digest, "id": None, "photos_expected": len(photos)}
+    def save():
+        temporary = result_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(record, ensure_ascii=False, indent=2)); temporary.replace(result_path)
+    save()
+    try:
+        if args.draft_id:
+            ad_id = args.draft_id
+        else:
+            draft = gw(s, "POST", "classifieds", "/api/v2/classifieds/draft", json={"userId": s.uid, "categoryId": str(category)}, write=True)
+            ad_id = draft["id"]
+        body["adId"] = ad_id; record["id"] = ad_id; save()
+        images = []
+        for index, (path, expected) in enumerate(photos, 1):
+            data = Path(path).read_bytes()
+            if hashlib.sha256(data).hexdigest() != expected: raise CliError(f"photo {index} changed after the preview", 2)
+            mid = upload_media(s, path, data)
+            images.append({"id": mid, "sorting": index})
+        body["images"] = {"images": images}
+        record["state"] = "submitting"; save()
+        published = gw(s, "POST", "classifieds", "/api/v2/classifieds", json=body, write=True)
+        if published.get("id") != ad_id: raise CliError(f"create response differs from draft {ad_id}; inspect before retrying", 4)
+        record["state"] = "created_unverified"; save()
+        for _ in range(3):  # the listing lags the write and a just-created ad has no legacyId yet (the old KeyError)
+            lid = next((a.get("legacyId") for a in iter_ads(s) if a["id"] == ad_id), None)
+            if lid: break
+        if not lid: raise CliError(f"created {ad_id}, but no legacy ID yet; do not publish again", 4)
+        record["legacy_id"] = lid; save()
+        detail = gw(s, "GET", "classifieds", f"/api/v2/classifieds/{ad_id}")
+        got = media_ids(s, lid)
+        if [i["id"] for i in got] != [i["id"] for i in images]: raise CliError(f"created {ad_id}, but photo read-back differs; do not publish again", 4)
+        bad = [k for k in ("title", "description", "category", "price", "itemCondition") if str(detail.get(k)).strip().casefold() != str(body[k]).strip().casefold() and not (k == "price" and float(detail.get(k, -1)) == float(body[k]))]
+        if bad: raise CliError(f"created {ad_id}, but listing differs in {', '.join(bad)}; do not publish again", 4)
+        page = send(s, "GET", f"https://www.milanuncios.com/anuncios/r{lid}.htm", raw=True)
+        url = page.url
+        parsed = urllib.parse.urlsplit(url or "")
+        if parsed.hostname != "www.milanuncios.com" or str(lid) not in parsed.path or not parsed.path.endswith(".htm"):
+            raise CliError(f"created {ad_id} / {lid}, but public URL was not verified; inspect before retrying", 4)
+        record.update(state="verified", url=url, photos=len(got)); save()
+        out({**record, "evidence": str(result_path)})
+    except Exception as error:
+        record.update(error=redact_text(str(error))); save()
+        raise
+
+
+DELETE_REASONS = ("SOLD_ON_SITE", "SOLD_OTHER", "DO_NOT_WANT", "NO_SOLD", "OTHER")
+
+
+def ad_delete(s, args):
+    """DELETE /api/v1/classifieds/{legacyId}?reason=... : irreversible; executes only with --confirm, then reads back."""
+    if DRY:
+        preview(f"DELETE {GWS['classifieds']}/api/v1/classifieds/{args.id if str(args.id).isdigit() else later(args.id)}?reason={args.reason}"); return done("")
+    row = own_ad(s, args.id)
+    gw(s, "DELETE", "classifieds", f"/api/v1/classifieds/{lid_of(row)}?reason={args.reason}", write=True)
+    if any(ad["id"] == row["id"] for ad in iter_ads(s)):
+        raise CliError(f"delete returned 2xx but ad {row.get('legacyId')} is still listed", 4)
+    done(f"ad-delete {row.get('legacyId')}: ok", id=row["id"])
+
+
+def media_ids(s, lid):
+    cur = gw(s, "GET", "classifieds", f"/api/v1/classifieds/{lid}/media")
+    return sorted(cur.get("media", cur).get("images", []), key=lambda i: i["sorting"])
+
+
+def put_media(s, lid, ids, what):
+    """PUT the final image list, then read it back: the site can answer 2xx and keep the old list."""
+    gw(s, "PUT", "classifieds", f"/api/v1/classifieds/{lid}/media", json={"media": {"images": [{"id": i, "sorting": n} for n, i in enumerate(ids, 1)]}}, write=True)
+    if DRY: return
+    time.sleep(2)
+    got = [i["id"] for i in media_ids(s, lid)]
+    if got != list(ids): raise CliError(f"{what}: PUT answered 2xx but the ad's photos are {got}, expected {list(ids)}: do NOT retry blindly, check `milanuncios listing photos {lid}`", 4)
+
+
+def upload_media(s, path, data):
+    """The current standalone media upload used by photo-add and the web's preuploaded-photo flow."""
+    response = gw(s, "POST", "classifieds", "/v3/ad-media/draft", data={"userId": s.uid}, write=True,
+                  files={"media": (Path(path).name, io.BytesIO(data), mimetypes.guess_type(path)[0] or "image/jpeg")})
+    if not response.get("mediaId"): raise CliError("photo upload returned no mediaId", 4)
+    return response["mediaId"]
+
+
+def photo_add(s, args):
+    """Upload each file to POST /v3/ad-media/draft (multipart `media` + `userId`, returns mediaId), then PUT /api/v1/classifieds/{legacyId}/media with the old + new image ids; read back."""
+    for f in args.files:
+        if not os.path.isfile(f): raise CliError(f"photo not found: {f}", 2)
+    if DRY:
+        lid = args.id if str(args.id).isdigit() else later(args.id)
+        for n, f in enumerate(args.files, 1): preview(f"POST {GWS['classifieds']}/v3/ad-media/draft userId={s.uid} media={f}")
+        images = [{"id": "<each existing image id>", "sorting": "<existing position>"}]
+        images += [{"id": f"<media-{n}>", "sorting": f"<existing count + {n}>"} for n in range(1, len(args.files) + 1)]
+        preview(f"PUT {GWS['classifieds']}/api/v1/classifieds/{lid}/media " + json.dumps({"media": {"images": images}}))
+        return done("")
+    row = own_ad(s, args.id); editable(row, "photo-add"); lid = lid_of(row)
+    ids = [i["id"] for i in media_ids(s, lid)]
+    for f in args.files:
+        ids.append(upload_media(s, f, Path(f).read_bytes()))
+    put_media(s, lid, ids, "photo-add")
+    done(f"photo-add {lid}: {len(ids)} photos", id=row["id"])
+
+
+def photo_delete(s, args):
+    """PUT /api/v1/classifieds/{legacyId}/media without the given image (position 1..N or image id), renumbering the rest; read back."""
+    if DRY:
+        lid = args.id if str(args.id).isdigit() else later(args.id)
+        images = [{"id": f"<each image id remaining after removing {args.photo!r}>", "sorting": "<new position starting at 1>"}]
+        preview(f"PUT {GWS['classifieds']}/api/v1/classifieds/{lid}/media " + json.dumps({"media": {"images": images}}))
+        return done("")
+    row = own_ad(s, args.id); editable(row, "photo-delete"); lid = lid_of(row)
+    imgs = media_ids(s, lid)
+    keep = [i["id"] for n, i in enumerate(imgs, 1) if args.photo not in (str(n), i["id"])]
+    if len(keep) == len(imgs): raise CliError(f"no photo {args.photo!r} (position or id, see `listing photos`)", 2)
+    put_media(s, lid, keep, "photo-delete")
+    done(f"photo-delete {lid}: {len(keep)} photos left", id=row["id"])
+
+
+# --- favourites, saved searches, personalisation --------------------------------------------------
+
+def favorites(s, args):
+    d = gw(s, "GET", "personalisation", f"/v1/users/{s.uid}/favorites")
+    rows = [ad_row(a) for a in d.get("ads", [])]
+    out(rows, [f"{r['id']} {r['price']} {r['title']}" for r in rows] + [f"{len(rows)} favourites"])
+
+
+def favorite_set(s, args):
+    if args.cmd == "favorite": gw(s, "POST", "personalisation", f"/v1/users/{s.uid}/favorites", json={"adId": args.id}, write=True)
+    else: gw(s, "DELETE", "personalisation", f"/v1/users/{s.uid}/favorites/{args.id}", write=True)
+    done(f"{args.cmd} {args.id}: ok", id=args.id)
+
+
+def searches(s, args):
+    out(gw(s, "GET", "searchapi", f"/users/{s.uid}/matchcounters"))
+
+
+def search_save(s, args):
+    """Saved searches. Create: POST userprofiles /api/v2/users/{id}/savedsearches with the web's parsedSavedSearch {status, search, channels, title, targeting}
+    (SavedSearchUseCasesFactory.5a99b271.js saveSavedSearch; targeting.type = coches|empleo|inmobiliaria for category roots 1|3|32, else miscelanea). Update/read stay v1."""
+    base = f"/api/v1/users/{s.uid}/savedsearches"
+    if args.cmd == "search-save":
+        target = kv(args.target)
+        if not args.category.strip() or "category" in target:
+            raise CliError("pass a category ID with --category; --target cannot replace it", 2)
+        tg = {"type": {"1": "coches", "3": "empleo", "32": "inmobiliaria"}.get(args.category, "miscelanea"),
+              "category": {"id": args.category},
+              **({"location": {"province": {"id": args.province}}} if args.province else {}), **target}
+        body = {"status": "ACTIVE", "search": args.text, "channels": [c for c, on in (("EMAIL", args.email), ("PUSH", args.push)) if on] or ["EMAIL", "PUSH"], "title": args.title or args.text.capitalize(), "targeting": tg}
+        r = gw(s, "POST", "userprofiles", f"/api/v2/users/{s.uid}/savedsearches", json=body, write=True)
+    elif args.cmd == "search-delete": r = gw(s, "DELETE", "userprofiles", f"/api/users/{s.uid}/savedsearches/{args.id}", write=True)  # unversioned path, as the web bundle does (v1 answers 405)
+    elif DRY:
+        preview(f"PUT {GWS['userprofiles']}{base}/{args.id} " + json.dumps({**({"title": args.title} if args.title else {}), **({"status": args.status} if args.status else {}), "<channels, search, targeting>": "current values, read when executing"}, ensure_ascii=False)); return done("")
+    else:
+        cur = gw(s, "GET", "userprofiles", f"{base}/{args.id}")
+        cur = {k: v for k, v in cur.items() if k in ("channels", "status", "search", "title", "targeting")}
+        if args.title: cur["title"] = args.title
+        if args.status: cur["status"] = args.status
+        r = gw(s, "PUT", "userprofiles", f"{base}/{args.id}", json=cur, write=True)
+    done(f"{args.cmd}: ok", response=r)
+
+
+def saved_searches(s, args):
+    out(gw(s, "GET", "userprofiles", f"/api/v1/users/{s.uid}/savedsearches" + (f"/{args.id}" if args.id else "")))
+
+
+def personal(s, args):
+    path = {"viewed": "recently-viewed-ads", "price-drops": "price-drops", "favorites-no-contacted": "favorites-no-contacted"}[args.what]
+    out(gw(s, "GET", "personalisation", f"/v1/personalisations/{s.uid}/{path}"))
+
+
+def purchases(s, args):
+    out(gw(s, "GET", "payments", f"/v1/users/{s.uid}/purchases"))
+
+
+# --- chats (Stream Chat) --------------------------------------------------------------------------
+
+def inbox(st, limit=30, hidden=False, offset=0):
+    body = {"filter_conditions": {"type": "messaging", "members": {"$in": [st.uid]}, "hidden": {"$eq": hidden}}, "sort": [{"field": "last_updated", "direction": -1}], "state": True, "watch": False, "presence": False, "offset": offset, "limit": limit}
+    return send(st, "POST", f"{STREAM}/channels", json=body)["channels"]
+
+
+def other(st, ch):
+    return next((m["user"].get("name") or m["user_id"] for m in ch["members"] if m["user_id"] != st.uid), "?")
+
+
+def rows_of(st, ch):
+    return [{"id": m["id"], "at": when(m["created_at"]), "from": "me" if m["user"]["id"] == st.uid else (m["user"].get("name") or m["user"]["id"]), "text": m.get("text", "")} for m in ch["messages"] if m.get("type") == "regular"]
+
+
+def all_channels(st, hidden=False, page=50):
+    offset = 0
+    while True:
+        rows = inbox(st, page, hidden, offset)
+        yield from rows
+        if len(rows) < page: return
+        offset += page
+
+
+def resolve(st, key, hidden=False):
+    """Channel by exact id (queried directly, wherever it sits in the inbox) or by a unique substring of its id, ad title or counterpart name across the WHOLE inbox."""
+    if re.fullmatch(r"[0-9a-f-]{20,}|[\w-]{20,}", key):
+        try:
+            if fetch(st, key, 1)["channel"]["id"] == key: return key
+        except CliError as e:
+            if e.code != 2: raise
+    hits = [c for c in all_channels(st, hidden) if key.lower() in (c["channel"]["id"] + c["channel"]["extra_data"].get("name", "") + other(st, c)).lower()]
+    exact = [c for c in hits if c["channel"]["id"] == key]
+    hits = exact or hits
+    if len(hits) != 1: raise CliError(f"{key!r}: {len(hits)} conversations match" + "".join(f"\n  {c['channel']['id']}  {other(st, c)} | {c['channel']['extra_data'].get('name')}" for c in hits[:20]), 2)
+    return hits[0]["channel"]["id"]
+
+
+def fetch(st, cid, n):
+    # The per-channel /query endpoint can create a missing channel. Query the existing channel list by cid.
+    body = {"filter_conditions": {"cid": {"$eq": f"messaging:{cid}"}, "members": {"$in": [st.uid]}},
+            "state": True, "watch": False, "presence": False, "limit": 1, "message_limit": n}
+    channels = send(st, "POST", f"{STREAM}/channels", json=body)["channels"]
+    if not channels or channels[0]["channel"]["id"] != cid:
+        raise CliError("conversation not found; use `milanuncios inbox` to find an existing ID", 2)
+    return channels[0]
+
+
+def chats(s, args):
+    st = stream_session(s); rows = chat_rows(st, inbox(st, args.limit, args.hidden, (args.page - 1) * args.limit))
+    out(rows, [f"{'*' if r['unread'] else ' '} {r['id']}  {r['last_at']}  {r['with'][:18]:<18} | {r['ad'][:40]:<40} | {r['last_from']}: {r['last'][:60]!r}" for r in rows] + [f"{len(rows)} chats (page {args.page})"], next_page=args.page + 1 if len(rows) >= args.limit else None)
+
+
+def inbox_task(s, args):
+    """Task: one inbox page with the unread total; --unread keeps only chats with unread messages."""
+    st = stream_session(s); rows = chat_rows(st, inbox(st, args.limit, False, (args.page - 1) * args.limit))
+    shown = [r for r in rows if r["unread"] or not args.unread]
+    out({"unread": sum(r["unread"] for r in rows), "chats": shown}, [f"{'*' if r['unread'] else ' '} {r['id']}  {r['last_at']}  {r['with'][:18]:<18} | {r['ad'][:40]:<40} | {r['last_from']}: {r['last'][:60]!r}" for r in shown]
+        + [f"{sum(r['unread'] for r in rows)} unread messages, {len(shown)} chats shown (page {args.page})"], next_page=args.page + 1 if len(rows) >= args.limit else None)
+
+
+def chat_rows(st, channels):
+    rows = []
+    for c in channels:
+        ms = [m for m in c["messages"] if m.get("type") == "regular"]
+        last = ms[-1] if ms else {}
+        reads = c.get("read")
+        unread = next((r.get("unread_messages", 0) for r in reads if r["user"]["id"] == st.uid), 0) if isinstance(reads, list) else 0
+        rows.append({"id": c["channel"]["id"], "with": other(st, c), "ad": c["channel"]["extra_data"].get("name", ""), "unread": unread, "last_at": when(last["created_at"]) if last else "",
+                     "last_from": "me" if last and last["user"]["id"] == st.uid else other(st, c), "last": last.get("text", ""), "last_id": last.get("id", "")})  # last_id: stable message id (last_at is minute-truncated)
+    return rows
+
+
+def chat(s, args):
+    st = stream_session(s)
+    cid = resolve(st, args.id, args.hidden); c = fetch(st, cid, args.limit)
+    rows = rows_of(st, c); title = c["channel"]["extra_data"].get("name")
+    out({"id": cid, "with": other(st, c), "ad": title, "messages": rows}, [f"{other(st, c)} | {title} | {cid}"] + [f"{r['at']}  {r['from']}: {r['text']}" for r in rows])
+
+
+def reply(s, args):
+    """Network-free preview; when executing: Stream session, resolve the conversation, check the chat's length limit, send, read it back."""
+    text = args.text.strip()
+    if not text: raise CliError("empty text", 2)
+    if DRY:
+        key = urllib.parse.quote(args.id, safe="")
+        body = {"message": {"id": "<generated-message-id>", "text": text}}
+        preview(f"POST {STREAM}/channels/messaging/{key}/message " + json.dumps(body, ensure_ascii=False))
+        return done("")
+    st = stream_session(s)
+    cid = resolve(st, args.id); c = fetch(st, cid, 1)
+    limit = c["channel"]["config"]["max_message_length"]
+    if len(text) > limit: raise CliError(f"text is {len(text)} chars, the chat allows {limit}", 2)
+    mid = f"{st.uid}-{uuid.uuid4()}"
+    send(st, "POST", f"{STREAM}/channels/messaging/{cid}/message", json={"message": {"id": mid, "text": text}}, write=True)
+    seen = next((r for r in rows_of(st, fetch(st, cid, 10)) if r["id"] == mid), None)  # read the chat back
+    if not seen: raise CliError(f"sent {mid} but NOT found when reading the chat back: check `milanuncios chat {cid}` before retrying", 4)
+    out({"id": mid, "at": seen["at"]}, [f"sent, verified in chat: {mid} at {seen['at']}"])
+
+
+def chat_state(s, args):
+    """mark-read (read receipt, visible to the other person), hide / show (own inbox only), delete-message (own message; the other person loses it too).
+    Previews are network-free; only --confirm sends."""
+    c = args.cmd
+    ep = {"mark-read": "read", "hide": "hide", "show": "show"}.get(c)
+    if DRY:
+        key = urllib.parse.quote(args.id, safe="")
+        preview(f"DELETE {STREAM}/messages/{key}" if c == "delete-message" else f"POST {STREAM}/channels/messaging/{key}/{ep} {{}}")
+        return done("")
+    st = stream_session(s)
+    if c == "delete-message":
+        send(st, "DELETE", f"{STREAM}/messages/{args.id}", write=True)
+        return done(f"deleted message {args.id}", id=args.id)
+    cid = resolve(st, args.id, hidden=(c == "show"))
+    send(st, "POST", f"{STREAM}/channels/messaging/{cid}/{ep}", json={}, write=True)
+    done(f"{c} {cid}: ok", id=cid)
+
+
+# --- table-driven endpoints (bundle scan 24/10/2026: chunks in scm-milanuncios-frontend-pro) -----------------------
+# READS: name -> (service, path with {id}/{me}, help, takes an id). GATED: writes that reach a person / the public / identity / money; preview unless
+# --confirm: name -> (method, service, path, help, body builder or None for --data, positional args).
+READS = {
+    "ad-detail": ("classifieds", "/api/v2/classifieds/{id}", "one of my ads as the edit form sees it (uuid; paused ads answer AdNotFound)", True),
+    "publication-requirements": ("classifieds", "/v1/classifieds/{id}/publication-requirements", "what an ad still needs before publishing (uuid)", True),
+    "ad-identifiers": ("classifieds", "/api/v1/classifieds/{id}/identifiers", "identifiers of an ad (uuid)", True),
+    "car-versions": ("classifieds", "/api/v1/classifieds/{id}/car-versions", "car versions matched to an ad (uuid)", True),
+    "cross-publishing": ("classifieds", "/v1/cross-publishing-suggestions/{id}", "cross-publishing suggestions for an ad (uuid)", True),
+    "car-recommended-price": ("classifieds", "/v1/car-recommended-price", "recommended car price (add --param KEY=VALUE filters)", False),
+    "recommended-price": ("classifieds", "/api/v1/classified-quality-improver/recommended-price", "recommended price for an ad draft (add --param KEY=VALUE)", False),
+    "pta-form": ("classifieds", "/v1/pta-form/{id}", "publish form definition for a category id", True),
+    "pta-form-v2": ("classifieds", "/v2/form/pta/{id}", "publish form definition v2 for a category id", True),
+    "car-model-rules": ("classifieds", "/fieldrules/v1/carModel?makeId={id}", "car model field rules for a make id", True),
+    "pta-verifications": ("userprofiles", "/v1/users/{me}/pta-verifications/category/{id}", "do I need verification to publish in category id", True),
+    "highlight-prices": ("products", "/v1/classifieds/prices", "prices of the highlight/bump products per category (229.7e30ee2f.js getPricingCategories)", False),
+    "related-ads": ("monolith", "/api/v2/related-ads/{id}", "ads related to an ad id", True),
+    "vip-ad": ("monolith", "/api/v2/vip/anuncio.php?id={id}", "full public detail of one ad (numeric id)", True),
+    "transactions-latest": ("products", "/v1/accounts/{me}/transactions/latest", "my latest wallet/product transactions", False),
+    "wallet-movements": ("wallets", "/api/v1/users/{me}/wallets/main/movements", "my wallet movements", False),
+    "wallet-sca-validation": ("wallets", "/api/v1/users/{me}/validations/sca", "wallet strong-customer-authentication validation state", False),
+    "wallet-bank-accounts": ("wallets", "/api/v1/users/{me}/bank-accounts", "my wallet bank-account records", False),
+    "wallet-user": ("wallets", "/api/v1/users/{me}", "wallet user resource (account UI returned HTTP 404; preserved as callable read, not claimed impossible)", False),
+    "shipping-buyer-offers": ("shipping", "/api/v1/users/{me}/detailed-offers?buyerId={me}", "my Milanuncios Express purchases/offers", False),
+    "shipping-seller-offers": ("shipping", "/api/v1/users/{me}/detailed-offers?sellerId={me}", "my Milanuncios Express sales/offers", False),
+    "shipping-transaction-summary": ("shipping", "/api/v1/users/{me}/transaction-summary", "my shipping transaction summary", False),
+    "product-ads": ("products", "/v1/ads?ids={id}", "paid products on ads (comma-separated legacy ids)", True),
+    "category-hierarchy": ("searchapi", "/v1/categories/{id}/category-hierarchy", "path of a category id up to the root", True),
+    "breadcrumbs": ("searchapi", "/v1/breadcrumbs", "breadcrumbs for a search (add --param KEY=VALUE)", False),
+    "search-form": ("searchapi", "/v2/form/search?formVersion=1", "the search form definition (filters per category)", False),
+    "search-classifieds": ("searchapi", "/v3/classifieds?ids={id}", "ads by ids (comma-separated)", True),
+    "seo-tags": ("searchapi", "/v1/seo-tags/{id}", "SEO tags of a search path", True),
+    "search-counter": ("searchapi", "/users/{me}/matchcounters/{id}", "new matches of one saved search (id from `saved-searches`)", True),
+    "favorites-state-changed": ("personalisation", "/v1/personalisations/{me}/favorites-state-changed", "favourite ads whose state changed since last visit", False),
+    "recent-favorite-ads": ("personalisation", "/v1/personalisations/{me}/recently-related-favorite-ads", "recent ads related to my favourites", False),
+    "recommendations": ("personalisation", "/v1/user-recommendations/{me}", "personalised ad recommendations", False),
+    "trust-sales": ("trust", "/api/v1/users/{id}/sales", "public sales signals for a user", True),
+    "trust-signals": ("trust", "/api/v1/users/{id}/trust-signals", "public trust signals for a user", True),
+    "c2b-pending-appraisal-simulation": ("products", "/cars-c2b/v1/pending-classifieds/{id}/instant-offer/appraisal-simulation", "cars-c2b simulation for a pending ad", True),
+    "c2b-standalone-form": ("products", "/cars-c2b/v2/form/standalone/{id}", "cars-c2b standalone form for a category", True),
+    "trust-profile": ("trust", "/api/profile/sdrn:milanuncios.com:user:{id}", "a user's trust profile", True),
+    "session-user": ("contact", "/v1/sessions/current/users/{me}", "chat session status for me", False),
+    "c2b-classified": ("products", "/cars-c2b/v1/classifieds/{id}", "cars-c2b: instant-offer data of a car ad", True),
+    "c2b-instant-offer": ("products", "/cars-c2b/v1/instant-offers/{id}", "cars-c2b: an instant offer", True),
+    "c2b-appraisal-simulation": ("products", "/cars-c2b/v1/classifieds/{id}/instant-offer/appraisal-simulation", "cars-c2b: appraisal simulation for a car ad", True),
+    "c2b-standalone-appraisal": ("products", "/cars-c2b/v1/standalone-appraisal/{id}", "cars-c2b: a standalone appraisal", True),
+    "c2b-personal-data-form": ("products", "/cars-c2b/v1/form/standalone-personal-data", "cars-c2b: personal data form definition", False),
+}
+GATED = {
+    "contact": ("POST", "contact", "/v1/chat/contact", "FIRST message to a seller about an ad (creates the conversation)", lambda s, a: {"adId": a.ad, "buyerId": s.uid, "subject": "Nuevo mensaje de tu anuncio", "message": {"textHtml": a.text, "text": a.text}}, ["ad", "text"]),
+    "favorite-lead": ("POST", "contact", "/v1/favourite-leads", "tell the seller of a favourite ad that I am interested", lambda s, a: {"adId": a.ad, "adOwnerId": a.owner, "userId": s.uid}, ["ad", "owner"]),
+    "profile-name": ("PUT", "userprofiles", "/api/v1/users/{me}/name", "change my public name", lambda s, a: {"value": a.value}, ["value"]),
+    "seller-type": ("PUT", "userprofiles", "/api/v1/users/{me}/seller-type", "change my seller type (PRIVATE|PROFESSIONAL)", lambda s, a: {"sellerType": a.value}, ["value"]),
+    "profile-location": ("PUT", "userprofiles", "/api/v1/users/{me}/location", "change my location (body via --data: lat, long, city, province, zipCode, localityId, provinceId[, street{name,number}])", None, []),
+    "email-verify-request": ("POST", "userprofiles", "/api/v1/users/{me}/email-verification-requests", "e-mail me a verification link", lambda s, a: {"origin": a.origin}, []),
+    "email-verify": ("PUT", "userprofiles", "/api/v1/users/{me}/email-verifications", "confirm my e-mail with the token from the link (JSON body via --data-stdin)", None, []),
+    "password-reset": ("POST", "authentication", "/v1/users/remember-password-requests", "request a password-reset e-mail (body via --data)", None, []),
+    "logout": ("POST", "authentication", "/v2/auth/logout", "end the web session (would log the Chrome profile out)", lambda s, a: {}, []),
+    "account-delete": ("POST", "monolith", "/users/delete-account", "DELETE THE ACCOUNT (body via --data)", None, []),
+    "ad-prefill": ("POST", "classifieds", "/v1/ad-prefill-suggestions", "suggestions to prefill an ad (body via --data)", None, []),
+    "car-classifier": ("POST", "classifieds", "/api/v1/classified-quality-improver/car-classifier", "classify a car ad (body via --data)", None, []),
+    "c2b-appraisal": ("POST", "products", "/cars-c2b/v1/standalone-appraisal", "request a car appraisal (creates a lead for dealers; body via --data)", None, []),
+    "c2b-offer-update": ("PATCH", "products", "/cars-c2b/v1/instant-offers/{id}", "answer an instant offer (body via --data)", None, ["id"]),
+    "c2b-contact-info": ("POST", "products", "/cars-c2b/v1/standalone-appraisal/{id}/contact-info", "give contact info for an appraisal (body via --data)", None, ["id"]),
+    "search-counter-mark": ("POST", "searchapi", "/users/{me}/matchcounters/{id}", "mark a saved-search match counter as seen", None, ["id"]),
+    "c2b-appraisal-request": ("POST", "products", "/cars-c2b/v1/classifieds/{id}/instant-offer/appraisal", "request an appraisal for an owned car ad (body via --data)", None, ["id"]),
+    "c2b-pending-appraisal-request": ("POST", "products", "/cars-c2b/v1/pending-classifieds/{id}/instant-offer/appraisal", "request an appraisal for a pending car ad (body via --data)", None, ["id"]),
+    "bulk-favorites": ("POST", "monolith", "/api/v2/favoritos/bulkFavorites.php", "legacy bulk favourites (body via --data)", None, []),
+}
+
+
+def table_read(s, args):
+    svc, path, _, _ = READS[args.cmd]
+    path = path.format(id=urllib.parse.quote(str(getattr(args, "id", "")), safe=",:"), me=s.uid)
+    extra = kv(args.param)
+    if extra: path += ("&" if "?" in path else "?") + urllib.parse.urlencode(extra)
+    out(gw(s, "GET", svc, path, headers={"mav": "2"} if args.cmd == "vip-ad" else {}))
+
+
+def gated_write(s, args):
+    method, svc, path, _, body, _ = GATED[args.cmd]
+    try: data = body(s, args) if body else (json.loads(args.data) if args.data else None)
+    except ValueError: raise CliError("--data is not valid JSON", 2)
+    if args.cmd == "email-verify" and (not isinstance(data, dict) or not isinstance(data.get("token"), str) or not data["token"].strip()):
+        raise CliError('email-verify needs a non-empty "token" in its stdin JSON object', 2)
+    r = gw(s, method, svc, path.format(me=s.uid, id=getattr(args, "id", "")), json=data, write=True)
+    done(f"{args.cmd}: ok", response=r)
+
+
+def profile_image(s, args):
+    """POST /v1/users/{id}/images (multipart userId + file): changes the PUBLIC avatar; executes only with --confirm."""
+    if not os.path.isfile(args.file): raise CliError(f"file not found: {args.file}", 2)
+    if DRY: preview(f"POST {GWS['userprofiles']}/v1/users/{s.uid}/images userId={s.uid} file={args.file}"); return done("")
+    with open(args.file, "rb") as f:
+        r = gw(s, "POST", "userprofiles", f"/v1/users/{s.uid}/images", data={"userId": s.uid}, files={"file": (Path(args.file).name, f, mimetypes.guess_type(args.file)[0] or "image/jpeg")}, write=True)
+    done("profile-image: ok", response=r)
+
+
+def favorites_clear(s, args):
+    """DELETE /v1/users/{id}/favorites = remove ALL my favourites (my own data; the removed ids are printed so they can be re-added with `favorite`)."""
+    if DRY: preview(f"DELETE {GWS['personalisation']}/v1/users/{s.uid}/favorites (the ids it removes are read and printed when executing)"); return done("")
+    ids = [a["id"] for a in gw(s, "GET", "personalisation", f"/v1/users/{s.uid}/favorites").get("ads", [])]
+    gw(s, "DELETE", "personalisation", f"/v1/users/{s.uid}/favorites", write=True)
+    if not DRY:
+        left = gw(s, "GET", "personalisation", f"/v1/users/{s.uid}/favorites").get("ads", [])
+        if left: raise CliError(f"favorites-clear returned 2xx but {len(left)} favourites remain", 4)
+    done(f"favorites-clear: removed {len(ids)}", removed=ids)
+
+
+def selftest(args):
+    """Run each probe in a fresh process, preserving the shared transport clock and cool-down."""
+    rows = []
+    stopped = False
+
+    def probe(label, argv=None):
+        nonlocal stopped
+        if stopped:
+            rows.append({"command": label, "status": "fail", "reason": "Skipped after service STOP"})
+            return None
+        if argv is None:
+            rows.append({"command": label, "status": "n.a.", "reason": "No matching ID found"})
+            return None
+        run = subprocess.run([sys.executable, __file__, "--json", *argv], capture_output=True, text=True)
+        try:
+            envelope = json.loads(run.stdout)
+        except ValueError:
+            envelope = {}
+        data = envelope.get("data")
+        ok = run.returncode == 0 and envelope.get("ok") is True and data is not None
+        if argv[0] == "drift" and ok and data.get("drift"):
+            ok = False
+        reason = envelope.get("outcome", "No valid CLI envelope")
+        if reason == "drift":
+            reason = f"drift: {(envelope.get('error') or {}).get('message', label)}"
+        elif not ok and reason == "ok":
+            if data.get("bundle_changed"):
+                fields = [f"bundle.{field}" for field in ("main", "chunks_sha256")
+                          if data["previous"].get(field) != data["bundle"].get(field)]
+            elif data.get("live"):
+                fields = ["bundle.main", "bundle.chunks_sha256"]
+            else:
+                fields = [field for field in ("inventory_commands_missing", "commands_not_in_inventory")
+                          if data.get(field)]
+            reason = "Reference drift at " + ", ".join(fields)
+        rows.append({"command": label, "status": "ok" if ok else "fail", "reason": reason})
+        stopped = run.returncode == 5
+        return data if ok else None
+
+    probe("doctor", ["doctor"])
+    probe("drift", ["drift"])
+    if args.live:
+        probe("doctor --live", ["doctor", "--live"])
+        probe("me", ["me"])
+        public = probe("search", ["search", "bicicleta"])
+        ad = next((x for x in public or [] if x.get("id")), {})
+        seller = next((x.get("seller_id") for x in public or [] if x.get("seller_id")), None)
+        probe("item", ["item", str(ad["id"])] if ad else None)
+        probe("profile", ["profile", str(seller)] if seller else None)
+        probe("favorites", ["favorites"])
+        probe("saved-searches", ["saved-searches"])
+        owned = probe("listings", ["listings", "-n", "5"])
+        if owned == []:
+            owned = probe("listings --status PAUSED", ["listings", "--status", "PAUSED", "-n", "5"])
+        own = next((x for x in owned or [] if x.get("legacy_id")), {})
+        for verb in ("show", "stats", "photos"):
+            probe("listing " + verb, ["listing", verb, str(own["legacy_id"])] if own else None)
+        category = own.get("category")
+        if isinstance(category, dict):
+            category = category.get("id")
+        if not str(category).isdigit():
+            category = 507  # Numeric category used by the recorded form-read smoke.
+        probe("listing options", ["listing", "options", "--category", str(category)])
+        probe("deliveries", ["deliveries"])
+        probe("deliveries --buyer", ["deliveries", "--buyer"])
+        inbox_data = probe("inbox", ["inbox", "-n", "5"])
+        chats_found = (inbox_data or {}).get("chats", [])
+        probe("chat", ["chat", chats_found[0]["id"], "-n", "5"] if chats_found else None)
+        probe("drift --live", ["drift", "--live"])
+    else:
+        probe("search-save preview", ["search-save", "bicicleta", "--category", "507"])
+        probe("listing edit preview", ["listing", "edit", "123456", "--price", "1"])
+    failed = sum(row["status"] == "fail" for row in rows)
+    data = {"live": args.live, "checks": rows, "failed": failed}
+    lines = [f"{'COMMAND':<26} STATUS  REASON"] + [
+        f"{r['command']:<26} {r['status']:<7} {r['reason']}" for r in rows]
+    if failed and JSON:
+        emit(ok=False, outcome="halted" if stopped else "upstream_error", exit_code=5 if stopped else 4,
+             checks=rows, live=args.live, error={"code": "halted" if stopped else "upstream_error",
+                               "message": f"{failed} selftest checks failed",
+                               "retryable": False, "write_happened": False, "writes": None,
+                               "next_step": NEXT_STEP[5] if stopped else "check the failing commands in checks",
+                               "http": None, "hint": None})
+    else:
+        out(data, lines)
+    return 5 if stopped else 4 if failed else 0
+
+
+# --- cli ------------------------------------------------------------------------------------------
+
+class Parser(argparse.ArgumentParser):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **{"allow_abbrev": False, **k})  # `--conf` must not mean --confirm: an approval hook can then match the full flag
+
+    def error(self, message): raise CliError(f"usage: {message.split(' (choose from')[0]}", 2, hint="see `milanuncios --help` for the commands")
+
+
+p = Parser(prog="milanuncios", formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__, epilog="Exit codes: " + "; ".join(f"{k} {v}" for k, v in EXITS.items()) + ". Every write previews offline unless --confirm (abbreviated flags are rejected). Pagination: -n/--limit N, --page P.")
+p.add_argument("--json", action="store_true", help='machine output: {"schema_version":2,"ok":true,"outcome":"ok|preview","exit_code":0,"data":..,"error":null}; errors {"ok":false,"outcome":SLUG,"exit_code":N,"data":null,"error":{code:SLUG,message,retryable,write_happened,writes,next_step,http,hint}}; accepted before or after the command')
+p.add_argument("--confirm", action="store_true", help="execute writes; without it every write only previews (method, URL, body)")
+p.add_argument("--dry-run", action="store_true", help="explicit preview (the default); wins over --confirm")
+p.add_argument("--version", action="version", version=VERSION)
+sub = p.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
+
+
+HELP = {}  # endpoint command -> one-line help, listed by `milanuncios api --help`; the top-level help shows only TASK_GROUPS
+
+
+def add(name, fn, help, kind="web", parent=None, *, listed=True, **defaults):
+    q = (parent or sub).add_parser(name, description=help, **({"help": help} if parent not in (None, sub) else {}))  # top level: no help=, so argparse lists nothing and the grouped task list is printed instead
+    prefix = "listing " if parent is not None and parent is globals().get("lsub") else ""
+    q.set_defaults(fn=fn, kind=kind, task_name=prefix + name, **defaults)
+    if parent is None and listed: HELP[name] = help
+    for flag, h in (("--json", "machine output (also before the command)"), ("--confirm", "execute a write (also before the command)"), ("--dry-run", "force the preview; wins over --confirm")):
+        q.add_argument(flag, action="store_true", default=argparse.SUPPRESS, help=h)  # the globals also work after the command
+    return q
+
+
+def bounded(top):
+    def check(v):
+        n = int(v)
+        if not 1 <= n <= top: raise argparse.ArgumentTypeError(f"must be 1-{top}")
+        return n
+    return check
+
+
+def paged(q, limit=30):
+    q.add_argument("-n", "--limit", type=bounded(50), default=limit, help=f"rows per page (1-50, default {limit})"); q.add_argument("--page", type=bounded(10000), default=1)
+    return q
+
+
+add("doctor", doctor, "offline check of the Chrome login cookies, state paths and any cool-down; --live checks the private profile").add_argument("--live", action="store_true", help="also read my private profile once (network)")
+add("selftest", selftest, "check the CLI offline; --live runs the paced read tasks", listed=False).add_argument("--live", action="store_true", help="run the read tasks against Milanuncios")
+q = add("drift", drift, "offline reference check; --live: web bundle vs the last seen, and a public search's key shape vs docs/drift-shape.json (2 paced anonymous GETs)"); q.add_argument("--live", action="store_true", help="compare with the live site"); q.add_argument("--record", action="store_true", help="with --live: rewrite the reference shape (after a deliberate update)")
+add("me", me, "my profile, ad counts and balance")
+add("profile", profile, "any user's public profile").add_argument("id")
+q = add("request", request, "raw GET on a gateway service"); q.add_argument("service"); q.add_argument("path")
+q = add("search", search, "search all of Milanuncios (pages of 30, --page P)"); q.add_argument("--page", type=bounded(10000), default=1); q.add_argument("text", nargs="?", default="")
+q.add_argument("--order", default="date", choices=["date", "relevance"]); q.add_argument("--min-price", type=int); q.add_argument("--max-price", type=int)
+q.add_argument("--category", type=int); q.add_argument("--province", type=int); q.add_argument("--shippable", action="store_true"); q.add_argument("--param", action="append", default=[], help="extra KEY=VALUE query param")
+for _n in ("ads", "listings"):  # listings: the family's task name (wallapop-cli), same command
+    q = paged(add(_n, ads, "my ads (uuid, legacy id, status, reserved, photos)", parent=None if _n == "ads" else sub, listed=False), 20); q.add_argument("--status", default="ACTIVE", help="ACTIVE|PAUSED|... (PAUSED shows paused ads)"); q.add_argument("--keyword")
+add("ads-count", ads_count, "my ads per status")
+add("activation-requirements", activation_requirements, "what an ad still needs before it can be activated (uuid)").add_argument("id")
+add("blocked-categories", blocked_categories, "categories I cannot publish in")
+for c, h in (("pause", "pause an ad (hides it)"), ("activate", "activate a paused ad = PUBLISH it (Ask-first)")):
+    add(c, ad_status, h, listed=False).add_argument("id", help="legacy id, uuid or part of the title (`ads`)")
+def edit_args(q):
+    q.add_argument("id", help="legacy id, uuid or part of the title")
+    q.add_argument("--title"); q.add_argument("--description"); q.add_argument("--price", type=float); q.add_argument("--condition", help="e.g. BRAND_NEW, BAD_CONDITION"); q.add_argument("--category", type=int); q.add_argument("--weight", help="packageWeight, default NONE (hand delivery)")
+
+
+edit_args(add("ad-edit", ad_edit, "edit one of my ads (unspecified fields keep their value; live ads change publicly)", listed=False))
+
+
+def create_args(q):
+    q.add_argument("--category", required=True); q.add_argument("--title", required=True); q.add_argument("--description", required=True)
+    q.add_argument("--price", type=float, required=True); q.add_argument("--condition", required=True); q.add_argument("--weight", default="NONE", choices=["NONE"], help="hand delivery; shipping requires a separate verified flow"); q.add_argument("--like", help="ad whose location to copy (default: my newest)")
+    q.add_argument("--draft-id", help="resume only an unpublished draft from a failed attempt; no new draft is created"); q.add_argument("--photo", action="append", default=[], required=True, help="photo path (repeat 1-9 times)"); q.add_argument("--attr", action="append", default=[], metavar="KEY=VALUE"); q.add_argument("--approval-digest", help="content_sha256 of the approved preview; required with --confirm")
+
+
+create_args(add("ad-create", ad_create, "PUBLISH one ad (logged-in Chrome over CDP; previews unless --confirm; approve that exact content first)", listed=False))
+add("favorites", favorites, "my favourite ads")
+for c, h in (("favorite", "add an ad to favourites"), ("unfavorite", "remove an ad from favourites")):
+    add(c, favorite_set, h).add_argument("id")
+add("searches", searches, "my saved searches with new-match counters")
+add("personal", personal, "recently viewed / price drops / favourites not yet contacted").add_argument("what", choices=["viewed", "price-drops", "favorites-no-contacted"])
+add("purchases", purchases, "my paid products")
+q = paged(add("chats", chats, "inbox, newest first (pages of -n, --page P)", "chat"), 30); q.add_argument("--hidden", action="store_true", help="hidden conversations")
+q = add("chat", chat, "messages of one conversation (id, or part of the ad title / person)", "chat"); q.add_argument("id"); q.add_argument("-n", "--limit", type=bounded(300), default=50, help="newest N messages (1-300)"); q.add_argument("--hidden", action="store_true")
+q = add("reply", reply, "send a message, then read it back (real person: preview first; --confirm)", "chat"); q.add_argument("id"); q.add_argument("text")
+for c, h in (("mark-read", "mark a conversation read (read receipt)"), ("hide", "hide a conversation from my inbox"), ("show", "show a hidden conversation again"), ("delete-message", "delete one of MY messages (id from `chat --json`)")):
+    add(c, chat_state, h, "chat").add_argument("id")
+
+q = add("saved-searches", saved_searches, "my saved searches (alerts) with their filters"); q.add_argument("id", nargs="?")
+q = add("search-save", search_save, "create a saved search / alert for a text (POST userprofiles api/v2)"); q.add_argument("text"); q.add_argument("--title"); q.add_argument("--category", required=True, help="category ID (required by Milanuncios for keyword searches)"); q.add_argument("--province", help="province id (INE province code, e.g. 28)"); q.add_argument("--target", action="append", default=[], metavar="KEY=VALUE", help="extra targeting filter"); q.add_argument("--email", action="store_true"); q.add_argument("--push", action="store_true")
+add("search-delete", search_save, "delete a saved search").add_argument("id")
+q = add("search-update", search_save, "rename / pause (status PAUSED) / reactivate a saved search"); q.add_argument("id"); q.add_argument("--title"); q.add_argument("--status", choices=["ACTIVE", "PAUSED"])
+
+for _n, (_svc, _p, _h, _id) in READS.items():
+    _q = add(_n, table_read, _h)
+    if _id: _q.add_argument("id")
+    _q.add_argument("--param", action="append", default=[], metavar="KEY=VALUE", help="extra query parameter (repeatable)")
+def body_args(q, required, help):
+    g = q.add_mutually_exclusive_group(required=required)
+    g.add_argument("--data", help=help + "; no secrets here, they are refused (use --data-stdin)")
+    g.add_argument("--data-stdin", action="store_true", help="read the JSON body from stdin: the only way to pass passwords, tokens, card or bank data")
+
+
+for _n, (_m, _svc, _p, _h, _b, _pos) in GATED.items():
+    _q = add(_n, gated_write, f"{_h} [{_m} {_svc}{_p}; preview unless --confirm]", "web")
+    for _a in _pos: _q.add_argument(_a)
+    if _n == "email-verify": _q.add_argument("--data-stdin", action="store_true", required=True, help='read {"token":"..."} from stdin')
+    elif _b is None: body_args(_q, not _pos, "JSON body (not derivable without running the form)")
+    else: _q.add_argument("--data", help=argparse.SUPPRESS)
+    if _n == "email-verify-request": _q.add_argument("--origin", default="PROFILE")
+add("profile-image", profile_image, "change my PUBLIC avatar (preview unless --confirm)").add_argument("file")
+add("favorites-clear", favorites_clear, "remove ALL my favourites (prints the removed ids)")
+
+ARGV_SECRET = re.compile(r"passw|parola|token|authori[sz]ation|cookie|secret|card|cvv|iban|api_?key", re.I)
+
+
+def argv_secret(args):
+    """Name of the first argv option carrying a secret-looking key (JSON keys at any depth, KEY=VALUE keys) or a bearer/JWT value, else None."""
+    def keys(v):
+        if isinstance(v, dict): return any(ARGV_SECRET.search(str(k)) or keys(x) for k, x in v.items())
+        return isinstance(v, list) and any(keys(x) for x in v)
+    for opt in ("data", "param", "target", "attr"):
+        raw = getattr(args, opt, None)
+        if not raw: continue
+        if opt == "data":
+            try: hit = keys(json.loads(raw))
+            except ValueError: hit = False
+        else: hit = any(ARGV_SECRET.search(i.partition("=")[0]) for i in raw)
+        if hit or JWT.search(raw if opt == "data" else " ".join(raw)): return "--" + opt
+    return None
+
+
+# --- inventoried actions without a hand-written command: docs/actions.tsv, generated by tools/inventory.py from the web bundles ---------
+# Reads run live (paced like all traffic); everything else previews unless --confirm, like GATED. Name = service + route words, `-post/-put/...` for writes.
+def load_actions(path=os.path.join(os.path.dirname(os.path.realpath(__file__)), "docs", "actions.tsv")):
+    try: rows = [l.rstrip("\n").split("\t") for l in open(path, encoding="utf-8")][1:]
+    except OSError: return {}
+    return {r[0]: (r[1], r[2], r[3], r[4]) for r in rows if len(r) == 5}
+
+
+ACTIONS = {} if os.environ.get("CLI_NO_ACTIONS") else load_actions()  # the inventory tool lists hand-written names only
+for _m, _svc, _r, _mode in ACTIONS.values(): GWS.setdefault(_svc, f"https://{_svc}.gw.milanuncios.com")
+
+
+def action(s, args):
+    method, svc, route, mode = ACTIONS[args.cmd]
+    ids, parts = list(args.ids), route.split("/")
+    holes = [i for i, x in enumerate(parts) if x == "{}"]
+    if len(ids) == len(holes) - 1:  # one id short: a `users/{}` hole means me
+        me_hole = next((i for i in holes if i and parts[i - 1] == "users"), None)
+        if me_hole is None: raise CliError(f"{args.cmd} needs {len(holes)} id(s) for {route}", 2)
+        ids.insert(holes.index(me_hole), s.uid)
+    if len(ids) != len(holes): raise CliError(f"{args.cmd} needs {len(holes)} id(s) for {route}", 2)
+    for i, v in zip(holes, ids): parts[i] = urllib.parse.quote(str(v), safe=",:")
+    path, extra = "/" + "/".join(parts), kv(args.param)
+    if extra: path += "?" + urllib.parse.urlencode(extra)
+    try: data = json.loads(args.data) if args.data else None
+    except ValueError: raise CliError("--data is not valid JSON", 2)
+    if method == "GET" and mode == "live": return out(gw(s, "GET", svc, path))
+    if method == "GET": raise CliError(f"{args.cmd} is not a proven read; it has no executable form", 2)
+    r = gw(s, method, svc, path, json=data, write=True)  # preview unless --confirm
+    done(f"{args.cmd}: ok", response=r)
+
+
+for _n, (_m, _svc, _r, _mode) in ACTIONS.items():
+    _q = add(_n, action, f"{_m} {_svc} {_r}" + ("" if _mode == "live" else " [preview unless --confirm]"))
+    _q.add_argument("ids", nargs="*", help="values for the {} parts of the route, in order (a trailing `users/{}` may be left out = me)")
+    _q.add_argument("--param", action="append", default=[], metavar="KEY=VALUE", help="query parameter (repeatable)")
+    body_args(_q, False, "JSON body (writes)")
+
+
+# --- task layer: the front door (same names as wallapop-cli where the job is the same).
+q = paged(add("inbox", inbox_task, "my chats, newest first, with the unread total", "chat", parent=sub), 30); q.add_argument("--unread", action="store_true", help="only chats with unread messages")
+q = add("item", table_read, "full public detail of any ad (numeric id from search)", parent=sub, cmd="vip-ad"); q.add_argument("id"); q.set_defaults(param=[])
+add("deliveries", deliveries, "my Milanuncios Express shipments as seller (--buyer: as buyer)", parent=sub).add_argument("--buyer", action="store_true", help="shipments I am receiving as buyer")
+lsub = sub.add_parser("listing", description="one of my ads: show, stats, photos, edit, renew, pause, resume, reserve, unreserve, delete, photo-add, photo-delete, options, create").add_subparsers(dest="verb", required=True, metavar="VERB")
+_ID = "legacy id, uuid or part of the title (`listings`)"
+add("show", listing_show, "one of my ads (any status); photos in ad.media.images", parent=lsub).add_argument("id", help=_ID)
+add("stats", listing_stats, "visit statistics of one of my ads (the web's stats page)", parent=lsub).add_argument("id", help=_ID)
+add("renew", listing_renew, "renew the ad (the web’s «renovar» for a live ad; the site may refuse it with 422; write: previews unless --confirm)", parent=lsub).add_argument("id", help=_ID)
+add("photos", media, "photos of one of my ads", parent=lsub).add_argument("id", help=_ID)
+edit_args(add("edit", ad_edit, "change title, description, price, condition, category or weight; other fields keep their value; live ads change publicly (write: previews unless --confirm)", parent=lsub))
+for _v, _c, _h in (("pause", "pause", "hide the ad"), ("resume", "activate", "activate a paused ad: PUBLISHES it again"), ("reserve", "reserve", "mark it reserved"), ("unreserve", "release", "clear the reserved mark")):
+    add(_v, ad_status, _h + " (write: previews unless --confirm)", parent=lsub, cmd=_c).add_argument("id", help=_ID)
+q = add("delete", ad_delete, "delete the ad for good (irreversible; write: previews unless --confirm)", parent=lsub); q.add_argument("id", help=_ID); q.add_argument("--reason", choices=DELETE_REASONS, default="OTHER")
+q = add("photo-add", photo_add, "upload photos to the ad (write: previews unless --confirm)", parent=lsub); q.add_argument("id", help=_ID); q.add_argument("files", nargs="+")
+q = add("photo-delete", photo_delete, "remove one photo by position or id (write: previews unless --confirm)", parent=lsub); q.add_argument("id", help=_ID); q.add_argument("photo")
+add("options", create_options, "current fields and allowed values of a category, before `listing create` (logged-in Chrome over CDP)", parent=lsub, cmd="create-options").add_argument("--category", required=True)
+create_args(add("create", ad_create, "PUBLISH one ad (logged-in Chrome over CDP; previews unless --confirm with --approval-digest of the approved preview)", parent=lsub, cmd="ad-create"))
+
+TASK_GROUPS = (
+    ("Start", (("doctor [--live]", "check setup offline or verify the session against the server (--live: one paced read, retry on renewal)"), ("me", "my profile, ad counts and balance"))),
+    ("Find and buy", (("search [TEXT] [--min-price N] [--max-price N] [--category ID] [--province ID] [--shippable] [--order date|relevance] [--page P]", "search all ads (pages of 30); quote multiword TEXT and use the specified amount as --max-price"),
+                      ("item AD_ID", "full public detail of any ad"), ("profile USER_ID", "any user's public profile"),
+                      ("favorites", "my favourite ads"), ("favorite AD_ID", "add an ad to my favourites"), ("unfavorite AD_ID", "remove an ad from my favourites (Spanish: quitar de favoritos)"),
+                      ("saved-searches", "my saved search alerts"), ("search-save TEXT --category ID [--province ID]", "save a search alert (the site requires a category for keyword alerts)"), ("search-delete SEARCH_ID", "delete a saved search"),
+                      ("contact AD_ID TEXT", "first message to a seller about an ad (starts the chat)"))),
+    ("Chats", (("inbox [--unread] [-n N] [--page P]", "my chats with the unread total; ids for chat/reply"), ("chat CONVERSATION [-n N]", "messages of one chat (id, or part of the ad title or person)"),
+               ("reply CONVERSATION \"TEXT\"", "send a message and read it back (quote the text)"), ("mark-read CONVERSATION", "mark a chat as read (sends the read receipt)"),
+               ("hide CONVERSATION", "hide a chat from my inbox"), ("show CONVERSATION", "show a hidden chat again"))),
+    ("My listings (AD_ID = legacy id, uuid or part of the title, from `listings`)", (("listings [--status ACTIVE|PAUSED] [--keyword K] [-n N]", "my ads (active by default) with legacy id, status, reservation, photos"),
+                     ("listing show AD_ID", "one ad with its photos (ad.media.images)"), ("listing stats AD_ID", "its visit statistics"),
+                     ("listing renew AD_ID", "renew it (the web’s «renovar» for a live ad; the site may refuse)"), ("listing edit AD_ID [--price EUR] [--title T] [--description D] [--condition C]", "change it; other fields keep their value"),
+                     ("listing pause AD_ID", "hide the ad"), ("listing resume AD_ID", "publish a paused ad again (Spanish: volver a publicar un anuncio pausado)"),
+                     ("listing reserve AD_ID", "set a new reservation"), ("listing unreserve AD_ID", "clear/remove the reservation and make the ad available again (Spanish: quitar la reserva)"), ("listing delete AD_ID", "delete it for good"),
+                     ("listing photos AD_ID", "its photos"), ("listing photo-add AD_ID FILE...", "add photos"), ("listing photo-delete AD_ID PHOTO", "remove a photo (position or id)"),
+                     ("listing options --category CAT", "fields and allowed values before publishing"),
+                     ("listing create --category CAT --title T --description D --price EUR --condition C --photo FILE...", "publish a new ad (preview prints content_sha256)"))),
+    ("Shipping", (("deliveries [--buyer]", "my Milanuncios Express shipments as seller; --buyer: the ones I am receiving"),)),
+    ("Maintenance", (("selftest [--live]", "run CLI checks offline or against live read tasks"), ("drift [--live]", "has the site changed since the saved reference"),)),
+)
+p.description = "Milanuncios for agents and scripts: the web app's own gateways and chat with your logged-in Chrome session, paced like a person (15-20 s per request).\n" + "".join(
+    f"\n{g}:\n" + "".join(f"  {u}\n      {h}\n" for u, h in rows) for g, rows in TASK_GROUPS) + (
+    "\nWrites (reply, contact, listing edit/renew/pause/resume/reserve/delete/create, favorite...) only preview: add --confirm to execute.\n"
+    f"Advanced endpoint help ({len(HELP)} commands): `milanuncios api --help`; run one as `milanuncios api NAME` (or plain `milanuncios NAME`). Arguments: `milanuncios COMMAND --help`.")
+
+def command_parsers(parser=p, prefix=""):
+    """Map runnable commands, including nested task commands, to their parsers."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return {name: child for word, subparser in action.choices.items()
+                    for name, child in command_parsers(subparser, prefix + word + " ").items()}
+    return {prefix.strip(): parser}
+
+
+LOCAL_COMMANDS = {"doctor", "selftest", "drift", "request", "inbox", "item", "deliveries", "listing options"}  # no fixed route of their own (raw GET escape hatch, form read through Chrome, task commands composing mapped routes), so absent from docs/inventory.tsv
+# Reads that need no login: only `search` and `profile` are proven anonymous (28/11/2026); the rest of the set is by service and may answer 401.
+PUBLIC = {"search", "profile", "request", "drift"} | {n for n, (svc, path, _, _) in READS.items() if svc in ("searchapi", "trust", "monolith") and "{me}" not in path}
+NEXT_STEP = {1: "check the input; run the raw `request` command to inspect a response", 2: "fix the arguments: milanuncios COMMAND --help", 3: LOGIN_STEP,
+             4: "retry once later if it was a read; a write is never retried", 5: "wait for the cool-down (doctor shows it), then ONE read; never loop"}
+
+
+def fail(e):
+    if e.code == 5 and time.time() >= halt_until(): halt(3600)  # a STOP raised by the Chrome transport without a Retry-After has no cool-down yet
+    wrote = write_happened()
+    if JSON:
+        code = "write_unverified" if e.code == 4 and wrote is None else e.outcome or SLUG.get(e.code, "error")
+        emit(ok=False, outcome=code, exit_code=e.code, error={"code": code, "message": redact_text(str(e)), "retryable": code == "upstream_error" and not STAGES and (e.http is None or e.http >= 500 or e.http == 408), "write_happened": wrote, "writes": STAGES or None,
+                                                             "next_step": "read the ad or chat back to see whether the write landed before anything else" if wrote is None else e.hint or NEXT_STEP.get(e.code),
+                                                             "http": e.http, "hint": e.hint})
+    else: print(redact_text(f"error: {e}") + (f"\nhint: {e.hint}" if e.hint else ""), file=sys.stderr)
+    return e.code
+
+
+def main():
+    global DRY, JSON, ACTIVE_COMMAND
+    DRIFT_WARNINGS.clear()
+    STAGES.clear()
+    PREVIEWS.clear()
+    ACTIVE_COMMAND = None
+    argv = sys.argv[1:]
+    JSON = "--json" in argv
+    try:
+        if (i := next((i for i, a in enumerate(argv) if not a.startswith("-")), None)) is not None and argv[i] == "api":  # advanced layer: `api NAME` = `NAME`
+            argv = argv[:i] + argv[i + 1:]
+            if all(a in {"--json", "--help", "-h"} for a in argv):
+                return out(HELP, [f"{n:<44} {h}" for n, h in HELP.items()] + ["", "run one as `milanuncios api NAME ...` or `milanuncios NAME ...`; arguments: `milanuncios NAME --help`"]) or 0
+        args = p.parse_args(argv); DRY, JSON = args.dry_run or not args.confirm, args.json
+        ACTIVE_COMMAND = args.task_name
+        read = args.fn in (table_read, search) or (args.fn is action and ACTIONS[args.cmd][3] == "live")
+        if not read and (opt := argv_secret(args)):  # process arguments are visible to every local user and land in shell history
+            raise CliError(f"{opt} carries a secret-looking key or value; refused", 2, hint="pass the JSON body with --data-stdin (auth comes from the Chrome session; never a password from the CLI)")
+        if getattr(args, "data_stdin", False): args.data = sys.stdin.read()
+        if args.cmd == "doctor": return doctor(args) or 0
+        if args.cmd == "selftest": return selftest(args)
+        if args.cmd == "drift" and not args.live: return drift(None, args) or 0  # offline: no cookie read
+        if args.cmd in ("ad-create", "create-options"):
+            if args.cmd == "ad-create" and (not math.isfinite(args.price) or args.price < 0): raise CliError("price must be finite and nonnegative", 2)
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            if args.cmd == "ad-create" and DRY: return args.fn(None, args) or 0  # network-free preview: no Chrome tab, no cookie read
+            ck = chrome_cookies()
+            if "ma_uid" not in ck:
+                raise CliError("no Milanuncios session", 3, hint=LOGIN_STEP)
+            with ExitStack() as stack:
+                with pace(from_end=True):
+                    browser = stack.enter_context(chrome_session())
+                browser.renew_session = args.cmd == "create-options"
+                browser.asc = ck.get("ASC")
+                browser.asc_expires = asc_expiry(browser.asc)
+                return args.fn(browser, args) or 0
+        return args.fn(web_session(anon=args.cmd in PUBLIC), args) or 0
+    except CliError as e:
+        return fail(e)
+    except requests.RequestException as e:
+        return fail(CliError(f"network error: {type(e).__name__}", 4))
+    except (KeyError, ValueError, TypeError) as e:
+        return fail(CliError(f"unexpected response shape or input ({type(e).__name__}: {e})", 1, hint="run with the raw `request` command to inspect"))
+    except Exception as e:  # no raw traceback: its message can carry a response body
+        return fail(CliError(f"{type(e).__name__}: {e}", 1))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

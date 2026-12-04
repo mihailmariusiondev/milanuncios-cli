@@ -1,0 +1,5 @@
+# Copy to ${XDG_CONFIG_HOME:-$HOME/.config}/milanuncios-cli/config.
+# Supply your own Chrome user-data directory if you need account reads.
+MILANUNCIOS_CHROME_PROFILE="~/.config/google-chrome"
+MILANUNCIOS_CDP_PORT=9222
+MILANUNCIOS_STATE="~/.local/state/milanuncios"

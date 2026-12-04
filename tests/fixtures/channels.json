@@ -1,0 +1,48 @@
+{
+  "channels": [
+    {
+      "channel": {
+        "id": "fixture-thread",
+        "extra_data": {
+          "name": "Bicicleta ficticia Alfa"
+        }
+      },
+      "members": [
+        {
+          "user_id": "1000001",
+          "user": {
+            "id": "1000001",
+            "name": "Cuenta de prueba"
+          }
+        },
+        {
+          "user_id": "fixture-buyer",
+          "user": {
+            "id": "fixture-buyer",
+            "name": "Interlocutora ficticia"
+          }
+        }
+      ],
+      "messages": [
+        {
+          "id": "fixture-message",
+          "type": "regular",
+          "text": "Mensaje ficticio de una prueba de chat.",
+          "created_at": "2031-05-03T11:15:00Z",
+          "user": {
+            "id": "fixture-buyer",
+            "name": "Interlocutora ficticia"
+          }
+        }
+      ],
+      "read": [
+        {
+          "user": {
+            "id": "1000001"
+          },
+          "unread_messages": 1
+        }
+      ]
+    }
+  ]
+}

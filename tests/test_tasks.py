@@ -1,0 +1,367 @@
+"""Task layer (the front door): help, the `api` layer, composites on synthetic fixtures, write tasks previewing without sending."""
+import base64
+import json
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+import pytest
+import requests
+
+from test_cli import Resp, cli, fixture, run  # noqa: F401  (cli is a fixture)
+
+
+def test_top_help_lists_only_tasks(cli):
+    text = cli.p.format_help()
+    for name in ("inbox", "listing edit", "listing create", "item AD_ID", "milanuncios api --help"):
+        assert name in text
+    for advanced in ("wallet-movements", "c2b-instant-offer", "profile-name", "ads-count"):
+        assert advanced not in text
+    sub = next(a for a in cli.p._actions if a.__class__.__name__ == "_SubParsersAction")
+    verbs = next(a for a in sub.choices["listing"]._actions if a.__class__.__name__ == "_SubParsersAction").choices
+    for _, rows in cli.TASK_GROUPS:  # every advertised command exists
+        for usage, _ in rows:
+            words = usage.split()
+            assert set(words[0].split("|")) <= set(sub.choices), usage
+            if words[0] == "listing": assert set(words[1].split("|")) <= set(verbs), usage
+
+
+def test_api_layer_lists_and_runs_endpoint_commands(cli, capsys, monkeypatch):
+    code, env = run(cli, capsys, monkeypatch, "--json", "api", "--help")
+    assert code == 0 and "wallet-movements" in env["data"] and "inbox" not in env["data"] and len(env["data"]) > 200
+    assert {"pause", "ad-edit", "ad-create", "activate", "ads"}.isdisjoint(env["data"])
+    code, env = run(cli, capsys, monkeypatch, "--json", "api", "pause", "123")
+    old = env["data"]["requests"][-1]
+    code2, env = run(cli, capsys, monkeypatch, "--json", "listing", "pause", "123")
+    assert code == code2 == 0 and env["data"]["requests"][-1] == old and cli.calls == []
+
+
+@pytest.mark.parametrize("argv,method,tail", [(["pause", "123"], "PUT", "/123/status/PAUSED"), (["resume", "123"], "PUT", "/123/status/ACTIVE"), (["reserve", "123"], "POST", "/123/status/reserve"),
+                                              (["unreserve", "123"], "POST", "/123/status/release"), (["delete", "123"], "DELETE", "/123?reason=OTHER"),
+                                              (["renew", "123"], "POST", "products.gw.milanuncios.com/v3/classifieds/123/renew"),
+                                              (["edit", "123", "--price", "40"], "PUT", None), (["photo-delete", "123", "1"], None, None)])
+def test_listing_write_verbs_preview(cli, capsys, monkeypatch, argv, method, tail):
+    code, env = run(cli, capsys, monkeypatch, "--json", "listing", *argv)
+    assert (code, env["outcome"]) == (0, "preview") and env["data"]["requests"], argv
+    if method: assert env["data"]["requests"][-1]["method"] == method
+    if tail: assert env["data"]["requests"][-1]["url"].endswith(tail)
+    assert cli.calls == []
+
+
+def test_listing_create_preview_is_network_free(cli, capsys, monkeypatch, tmp_path):
+    photo = tmp_path / "a.jpg"; photo.write_bytes(b"x")
+    code, env = run(cli, capsys, monkeypatch, "--json", "listing", "create", "--category", "1", "--title", "t", "--description", "d" * 20, "--price", "5", "--condition", "NEW", "--photo", str(photo))
+    assert (code, env["outcome"]) == (0, "preview") and env["data"]["content_sha256"] and cli.calls == []
+    assert env["data"]["body"]["userId"] == "<me>"
+    assert env["data"]["body"]["transactionType"] == "OFFER"
+    assert env["data"]["body"]["category"] == 1
+
+
+def test_inbox_composes_unread_total_and_filter(cli, capsys, monkeypatch):
+    cli.reply = lambda method, url: Resp(200, {"sessionToken": "synthetic"} if url.endswith("/session-token") else fixture("channels.json"))
+    code, env = run(cli, capsys, monkeypatch, "--json", "inbox", "--unread")
+    assert code == 0 and env["data"]["unread"] == 1 and env["data"]["chats"][0]["id"] == "fixture-thread"
+    code, env = run(cli, capsys, monkeypatch, "--json", "chats")
+    assert isinstance(env["data"], list) and set(env["data"][0]) == {"id", "with", "ad", "unread", "last_at", "last_from", "last", "last_id"}
+
+
+def test_listing_show_and_deliveries_and_item_read(cli, capsys, monkeypatch):
+    ads = fixture("ads.json")
+    cli.reply = lambda method, url: Resp(200, ads if "status=ACTIVE" in url else {"ads": []} if "/classifieds?" in url else {"images": []} if url.endswith("/media") else {"views": 1, "favorites": 0, "shares": 0})
+    code, env = run(cli, capsys, monkeypatch, "--json", "listing", "show", "Bicicleta")
+    assert code == 0 and env["data"]["ad"]["legacyId"] == 910030001 and set(env["data"]) == {"ad"} and not any(u.endswith("/media") for _, u in cli.calls)
+    code, env = run(cli, capsys, monkeypatch, "--json", "listing", "stats", "910030001")
+    assert code == 0 and cli.calls[-1][1].endswith("/v2/users/" + cli.calls[-1][1].split("/users/")[1].split("/")[0] + "/classifieds/910030001/stats")
+    run(cli, capsys, monkeypatch, "--json", "deliveries", "--buyer")
+    run(cli, capsys, monkeypatch, "--json", "item", "555")
+    urls = [u for _, u in cli.calls]
+    assert any("buyerId=" in u for u in urls) and any("anuncio.php?id=555" in u for u in urls)
+    assert {m for m, _ in cli.calls} == {"GET"}
+
+
+def test_write_tasks_without_confirm_send_nothing(cli, capsys, monkeypatch):
+    for argv in (["reply", "fixture-thread", "hola"], ["contact", "555", "hola, sigue disponible?"], ["favorite", "555"], ["search-save", "bici", "--category", "507", "--province", "28"], ["mark-read", "fixture-thread"], ["hide", "fixture-thread"]):
+        code, env = run(cli, capsys, monkeypatch, "--json", *argv)
+        assert (code, env["outcome"]) == (0, "preview"), argv
+    assert [m for m, _ in cli.calls if m != "GET"] == []
+
+
+def test_search_save_requires_category_before_any_request(cli, capsys, monkeypatch):
+    code, env = run(cli, capsys, monkeypatch, "--json", "search-save", "bicicleta", "--province", "28")
+    assert (code, env["outcome"]) == (2, "usage")
+    assert "--category" in env["error"]["message"]
+    assert cli.calls == []
+
+    code, env = run(cli, capsys, monkeypatch, "--json", "search-save", "bicicleta",
+                    "--province", "28", "--category", "507")
+    assert (code, env["outcome"]) == (0, "preview")
+    assert env["data"]["requests"][0]["body"]["targeting"] == {
+        "type": "miscelanea", "category": {"id": "507"}, "location": {"province": {"id": "28"}},
+    }
+    assert cli.calls == []
+
+
+def test_chat_queries_an_existing_channel_without_watching_or_read_receipt(cli, capsys, monkeypatch):
+    channels = fixture("channels.json")
+    channel = channels["channels"][0]
+    channel["channel"]["id"] = "synthetic-existing-channel"
+    bodies = []
+
+    def request(session, method, url, **kwargs):
+        if url.endswith("/session-token"):
+            return Resp(body={"sessionToken": "synthetic"})
+        assert (method, url) == ("POST", f"{cli.STREAM}/channels")
+        bodies.append(kwargs["json"])
+        return Resp(body=channels)
+
+    monkeypatch.setattr("requests.Session.request", request)
+    code, env = run(cli, capsys, monkeypatch, "--json", "chat", "synthetic-existing-channel", "-n", "3")
+    assert code == 0 and env["data"]["messages"][0]["id"] == "fixture-message"
+    for body in bodies:
+        assert body["filter_conditions"]["cid"] == {"$eq": "messaging:synthetic-existing-channel"}
+        assert body["watch"] is False and body["presence"] is False
+    assert bodies[-1]["message_limit"] == 3
+
+
+@pytest.mark.parametrize(("fixture_name", "command", "path"), [
+    ("search.json", ("search", "bici"), "$.ads[0].title"),
+    ("ads.json", ("listings",), "$.ads[0].status"),
+    ("channels.json", ("inbox",), "$.channels[0].channel.id"),
+])
+def test_required_fields_fail_at_their_path(cli, capsys, monkeypatch, fixture_name, command, path):
+    import re
+
+    body = fixture(fixture_name)
+    parts = re.findall(r"\w+", path)
+    d = body
+    for part in parts[:-1]:
+        d = d[int(part)] if isinstance(d, list) else d[part]
+    d.pop(parts[-1])
+    cli.reply = lambda _, url: Resp(body={"sessionToken": "synthetic"} if url.endswith("/session-token") else body)
+    code, env = run(cli, capsys, monkeypatch, "--json", *command)
+    assert (code, env["outcome"]) == (4, "drift")
+    assert f"{command[0]}: response drift at {path}" == env["error"]["message"]
+    assert "milanuncios drift" in env["error"]["next_step"] and not env["error"]["retryable"]
+
+
+def test_optional_field_change_returns_data_and_warning(cli, capsys, monkeypatch):
+    body = fixture("search.json")
+    body["ads"][0]["authorId"] = []
+    body["ads"][0]["price"] = True
+    cli.reply = lambda *_: Resp(body=body)
+    code, env = run(cli, capsys, monkeypatch, "--json", "search", "bici")
+    assert (code, env["outcome"]) == (0, "ok")
+    assert env["data"][0]["price"] is None
+    assert set(env["warnings"]) >= {
+        "search: response drift at $.ads[0].authorId", "search: response drift at $.ads[0].price",
+    }
+
+
+@pytest.mark.parametrize("variant", [None, {}, [], "bad", "missing"])
+def test_optional_pagination_keeps_search_data(cli, capsys, monkeypatch, variant):
+    body = fixture("search.json")
+    body["ads"][0]["extra"] = True
+    if variant == "missing":
+        body.pop("pagination", None)
+    else:
+        body["pagination"] = variant
+    cli.reply = lambda *_: Resp(body=body)
+    code, env = run(cli, capsys, monkeypatch, "--json", "search")
+    assert (code, env["outcome"], len(env["data"])) == (0, "ok", len(body["ads"]))
+    assert "search: response drift at $.pagination" in env["warnings"]
+
+
+@pytest.mark.parametrize(("status", "challenge"), [(403, False), (429, False), (200, True)])
+def test_stop_tells_agent_to_wait_and_blocks_the_next_read(cli, capsys, monkeypatch, status, challenge):
+    response = Resp(status, headers={"Retry-After": "120"})
+    if challenge:
+        response.headers["content-type"] = "text/html"
+        response.text = "<title>captcha</title>"
+    cli.reply = lambda *_: response
+    code, env = run(cli, capsys, monkeypatch, "--json", "search")
+    assert (code, env["outcome"]) == (5, "halted")
+    assert "wait" in env["error"]["next_step"] and not env["error"]["retryable"]
+    assert 110 <= cli.halt_until() - cli.time.time() <= 120
+    code, env = run(cli, capsys, monkeypatch, "--json", "search")
+    assert (code, env["outcome"]) == (5, "halted") and len(cli.calls) == 1
+
+
+@pytest.mark.parametrize(("command", "body"), [
+    (["doctor", "--live"], {"id": "1000001", "name": "Example"}),
+    (["ads-count"], {"classifiedsCount": {"active": 1, "paused": 0, "soldOnSite": 0}}),
+    (["inbox"], {"sessionToken": "synthetic"}),
+])
+@pytest.mark.parametrize("retry_status", [200, 401])
+def test_401_read_renews_once(cli, capsys, monkeypatch, command, body, retry_status):
+    # Replay the R13 401 / Chrome renewal / 200 sequence with account values replaced.
+    timeline = []
+    jar = cli.chrome_cookies()
+    cli.chrome_cookies = lambda: jar.copy()
+
+    @contextmanager
+    def chrome():
+        timeline.append("open")
+        try:
+            jar["ASC"] = SimpleNamespace(value="synthetic-replacement-credential", expires=None)
+            yield
+        finally:
+            timeline.append("close")
+
+    def request(session, method, url, **kw):
+        if url.endswith("/channels"):
+            return Resp(body=fixture("channels.json"))
+        if command[0] == "doctor":
+            assert not kw["allow_redirects"]
+        value = session.cookies.get("ASC")
+        timeline.append(value)
+        return Resp(401) if value == "synthetic" else Resp(retry_status, body)
+
+    cli.chrome_session = chrome
+    monkeypatch.setattr(requests.Session, "request", request)
+    code, env = run(cli, capsys, monkeypatch, "--json", *command)
+    assert (code, env["outcome"]) == ((0, "ok") if retry_status == 200 else (3, "auth"))
+    assert timeline == ["synthetic", "open", "close", "synthetic-replacement-credential"]
+    assert "synthetic-replacement-credential" not in json.dumps(env)
+
+
+@pytest.mark.parametrize("encoding", ["cookie", "jwt"])
+def test_read_renews_before_known_expiry(cli, capsys, monkeypatch, encoding):
+    jar = cli.chrome_cookies()
+    expiry = int(cli.time.time()) + 45
+    payload = base64.urlsafe_b64encode(json.dumps({"exp": expiry}).encode()).decode().rstrip("=")
+    jar["ASC"] = (SimpleNamespace(value="near-expiry", expires=expiry) if encoding == "cookie"
+                  else SimpleNamespace(value=f"synthetic.{payload}.signature", expires=None))
+    cli.chrome_cookies = lambda: jar.copy()
+    assert cli.asc_expiry(jar["ASC"]) == expiry
+
+    @contextmanager
+    def chrome():
+        assert cli.calls == []
+        jar["ASC"] = SimpleNamespace(value="synthetic-replacement-credential", expires=None)
+        yield
+
+    cli.chrome_session = chrome
+    cli.reply = lambda *_: Resp(body={"id": "1000001", "name": "Example"})
+    code, env = run(cli, capsys, monkeypatch, "--json", "doctor", "--live")
+    assert (code, env["outcome"], len(cli.calls)) == (0, "ok", 1)
+    assert jar["ASC"].value == "synthetic-replacement-credential"
+
+
+def test_write_401_never_renews_or_resends(cli):
+    session = cli.web_session()
+    session.asc_expires = cli.time.time() + 1
+    cli.DRY = False
+    cli.refresh_session = lambda s: pytest.fail("a write must never renew")
+    cli.reply = lambda *_: Resp(401)
+    with pytest.raises(cli.CliError) as exc:
+        cli.gw(session, "POST", "personalisation", "/v1/users/1000001/favorites", write=True)
+    assert exc.value.http == 401
+    assert len(cli.calls) == 1
+    assert cli.write_happened() is False
+
+
+def test_selftest_drift_row_includes_command_and_field(cli, capsys, monkeypatch):
+    def run_probe(argv, **kw):
+        body = {"ok": True, "outcome": "ok", "data": {}}
+        if argv[3:] == ["doctor", "--live"]:
+            body = {"outcome": "drift", "error": {"message": "doctor: response drift at $.name"}}
+        return SimpleNamespace(returncode=0 if body.get("ok") else 4, stdout=json.dumps(body))
+
+    monkeypatch.setattr(cli.subprocess, "run", run_probe)
+    code, env = run(cli, capsys, monkeypatch, "--json", "selftest", "--live")
+    row = next(row for row in env["checks"] if row["command"] == "doctor --live")
+    assert code == 4 and row["status"] == "fail" and "$.name" in row["reason"]
+
+
+def test_network_error_next_step_and_retry(cli, capsys, monkeypatch):
+    import requests
+
+    def disconnected(*_):
+        raise requests.ConnectionError()
+    cli.reply = disconnected
+    code, env = run(cli, capsys, monkeypatch, "--json", "search")
+    assert (code, env["outcome"]) == (4, "upstream_error")
+    assert env["error"]["retryable"] and "retry once later" in env["error"]["next_step"]
+    assert env["error"]["message"].startswith("GET https://searchapi.")
+    cli.reply = lambda *_: Resp(body=fixture("search.json"))
+    code, env = run(cli, capsys, monkeypatch, "--json", "search")
+    assert (code, env["outcome"]) == (0, "ok")
+    assert env["data"][0]["id"].isdigit()
+    assert env["data"][0]["url"] == "https://www.milanuncios.com/fixture-bicicleta.htm"
+
+
+def test_explicit_preview_overrides_execute_flag(cli, capsys, monkeypatch):
+    code, env = run(cli, capsys, monkeypatch, "--json", "--confirm", "favorite", "123",
+                    "--dry-run")
+    assert (code, env["outcome"], cli.calls) == (0, "preview", [])
+    assert env["data"]["requests"][0]["body"] == {"adId": "123"}
+
+
+def test_chat_write_previews_show_wire_fields(cli, capsys, monkeypatch):
+    code, env = run(cli, capsys, monkeypatch, "--json", "reply", "synthetic-channel", "hello")
+    assert (code, env["outcome"]) == (0, "preview")
+    assert env["data"]["requests"][0]["body"] == {
+        "message": {"id": "<generated-message-id>", "text": "hello"},
+    }
+    code, env = run(cli, capsys, monkeypatch, "--json", "mark-read", "synthetic-channel")
+    assert (code, env["outcome"], cli.calls) == (0, "preview", [])
+    assert env["data"]["requests"][0]["body"] == {}
+
+
+def test_delete_readback_failure_does_not_claim_success(cli, capsys, monkeypatch):
+    ads = fixture("ads.json")
+    deleted = []
+
+    def wire(method, url):
+        if method == "DELETE":
+            deleted.append(url)
+            return Resp()
+        if deleted:
+            return Resp(503)
+        return Resp(body=ads if "status=ACTIVE" in url else {"ads": []})
+
+    cli.reply = wire
+    code, env = run(cli, capsys, monkeypatch, "--json", "listing", "delete", "910030001",
+                    "--confirm")
+    assert len(deleted) == 1 and (code, env["outcome"]) == (4, "upstream_error")
+    assert env["error"]["write_happened"] is True and not env["error"]["retryable"]
+
+
+def test_live_drift_uses_the_task_schema_for_sparse_search_results(cli, capsys, monkeypatch):
+    class Home(Resp):
+        def __init__(self):
+            super().__init__()
+            self.text = '/spa/main.a1.js {"1":"b2"}[e]+".js"'
+
+    body = fixture("search.json")
+    cli.reply = lambda _, url: Resp(body=body) if "/v1/listing?" in url else Home()
+    code, env = run(cli, capsys, monkeypatch, "--json", "drift", "--live")
+    assert code == 0 and env["data"]["drift"] is False
+    assert {".ads[].providerInfo", ".ads[].extraLocations"} <= set(
+        env["data"]["read"]["optional_missing_keys"])
+    body["ads"][0].pop("title")
+    code, env = run(cli, capsys, monkeypatch, "--json", "drift", "--live")
+    assert (code, env["outcome"]) == (4, "drift")
+    assert "$.ads[0].title" in env["error"]["message"]
+
+
+def test_stream_401_tells_agent_to_mint_a_fresh_chat_token(cli, capsys, monkeypatch):
+    cli.refresh_session = lambda _s: pytest.fail("Stream 401 must not renew Chrome")
+    cli.reply = lambda _, url: Resp(body={"sessionToken": "synthetic"}) if url.endswith("/session-token") else Resp(401)
+    code, env = run(cli, capsys, monkeypatch, "--json", "inbox")
+    assert (code, env["outcome"]) == (3, "auth")
+    assert "milanuncios inbox" in env["error"]["next_step"]
+    cli.reply = lambda _, url: Resp(body={"sessionToken": "synthetic"} if url.endswith("/session-token") else fixture("channels.json"))
+    code, env = run(cli, capsys, monkeypatch, "--json", "inbox")
+    assert (code, env["outcome"]) == (0, "ok")
+
+
+@pytest.mark.parametrize("verb", ["photo-add", "photo-delete"])
+def test_photo_preview_shows_image_id_and_sorting(cli, capsys, monkeypatch, tmp_path, verb):
+    photo = tmp_path / "example.jpg"
+    photo.write_bytes(b"example")
+    target = str(photo) if verb == "photo-add" else "1"
+    code, env = run(cli, capsys, monkeypatch, "--json", "listing", verb, "123456", target)
+    assert (code, env["outcome"], cli.calls) == (0, "preview", [])
+    request = env["data"]["requests"][-1]
+    assert request["method"] == "PUT" and request["url"].endswith("/123456/media")
+    assert all(item.keys() == {"id", "sorting"} for item in request["body"]["media"]["images"])

@@ -1,0 +1,465 @@
+{
+  "searchapi /v1/listing": {
+    "type": "object",
+    "required": [
+      "ads"
+    ],
+    "properties": {
+      "ads": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "title"
+          ],
+          "properties": {
+            "id": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "price": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "authorId": {
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            }
+          }
+        }
+      },
+      "pagination": {
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    }
+  },
+  "personalisation /v1/users/[^/]+/favorites": {
+    "type": "object",
+    "required": [
+      "ads"
+    ],
+    "properties": {
+      "ads": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "title"
+          ],
+          "properties": {
+            "id": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "price": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "authorId": {
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "classifieds /v3/users/[^/]+/classifieds": {
+    "type": "object",
+    "required": [
+      "ads"
+    ],
+    "properties": {
+      "ads": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "title",
+            "status"
+          ],
+          "properties": {
+            "id": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "legacyId": {
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            },
+            "price": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "classifieds /v1/users/[^/]+/classifieds/count": {
+    "type": "object",
+    "required": [
+      "classifiedsCount"
+    ],
+    "properties": {
+      "classifiedsCount": {
+        "type": "object",
+        "required": [
+          "active",
+          "paused",
+          "soldOnSite"
+        ],
+        "properties": {
+          "active": {
+            "type": "integer"
+          },
+          "paused": {
+            "type": "integer"
+          },
+          "soldOnSite": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  },
+  "classifieds /v2/users/[^/]+/classifieds/[^/]+/stats": {
+    "type": "object",
+    "required": [
+      "views",
+      "favorites",
+      "shares"
+    ],
+    "properties": {
+      "views": {
+        "type": "number"
+      },
+      "favorites": {
+        "type": "number"
+      },
+      "shares": {
+        "type": "number"
+      }
+    }
+  },
+  "classifieds /api/v1/classifieds/[^/]+/media": {
+    "type": "object",
+    "required": [
+      "media"
+    ],
+    "properties": {
+      "media": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "images": {
+            "type": "array"
+          }
+        }
+      }
+    }
+  },
+  "classifieds /v2/form/pta/[^/]+": {
+    "type": "object",
+    "required": [
+      "form"
+    ],
+    "properties": {
+      "form": {
+        "type": "object",
+        "required": [
+          "fields"
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [],
+              "properties": {
+                "fields": {
+                  "type": "array"
+                },
+                "id": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "userprofiles /v1/users/[^/]+/profiles/public": {
+    "type": "object",
+    "required": [
+      "id"
+    ],
+    "properties": {
+      "id": {
+        "type": [
+          "string",
+          "integer"
+        ]
+      },
+      "name": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  },
+  "userprofiles /v1/users/[^/]+/profiles/private": {
+    "type": "object",
+    "required": [
+      "id",
+      "name"
+    ],
+    "properties": {
+      "id": {
+        "type": [
+          "string",
+          "integer"
+        ]
+      },
+      "name": {
+        "type": "string"
+      }
+    }
+  },
+  "products /v2/accounts/[^/]+/balance": {
+    "type": "object",
+    "required": [
+      "available",
+      "locked"
+    ],
+    "properties": {
+      "available": {
+        "type": "number"
+      },
+      "locked": {
+        "type": "number"
+      }
+    }
+  },
+  "userprofiles /api/v1/users/[^/]+/savedsearches": {
+    "type": "array",
+    "items": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "shipping /api/v1/users/[^/]+/detailed-offers": {
+    "type": "object",
+    "required": [
+      "detailedOffers"
+    ],
+    "properties": {
+      "detailedOffers": {
+        "type": "array"
+      }
+    }
+  },
+  "www /api/v2/vip/anuncio\\.php": {
+    "type": "object",
+    "required": [
+      "data"
+    ],
+    "properties": {
+      "data": {
+        "type": "object",
+        "required": [
+          "idanuncio",
+          "titulo"
+        ],
+        "properties": {
+          "idanuncio": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "titulo": {
+            "type": "string"
+          }
+        }
+      },
+      "status": {
+        "type": [
+          "string",
+          "integer"
+        ]
+      }
+    }
+  },
+  "contact /v1/chat/session-token": {
+    "type": "object",
+    "required": [
+      "sessionToken"
+    ],
+    "properties": {
+      "sessionToken": {
+        "type": "string"
+      }
+    }
+  },
+  "chat /channels": {
+    "type": "object",
+    "required": [
+      "channels"
+    ],
+    "properties": {
+      "channels": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "channel",
+            "messages",
+            "members"
+          ],
+          "properties": {
+            "channel": {
+              "type": "object",
+              "required": [
+                "id",
+                "extra_data"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "extra_data": {
+                  "type": "object",
+                  "required": [],
+                  "properties": {}
+                }
+              }
+            },
+            "messages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "user": {
+                    "type": "object",
+                    "required": [
+                      "id"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": [
+                          "string",
+                          "integer"
+                        ]
+                      }
+                    }
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "members": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "user_id",
+                  "user"
+                ],
+                "properties": {
+                  "user_id": {
+                    "type": [
+                      "string",
+                      "integer"
+                    ]
+                  },
+                  "user": {
+                    "type": "object",
+                    "required": [],
+                    "properties": {}
+                  }
+                }
+              }
+            },
+            "read": {
+              "type": "array"
+            }
+          }
+        }
+      }
+    }
+  }
+}

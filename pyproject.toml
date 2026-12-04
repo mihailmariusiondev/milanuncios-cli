@@ -1,0 +1,33 @@
+[project]
+name = "milanuncios-cli"
+version = "2.2.0"
+description = "Unofficial CLI for Milanuncios' web gateways and chat, for agents and scripts: task commands for selling, buying and chats, previews before every write."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["milanuncios", "cli", "agents", "classifieds"]
+requires-python = ">=3.11"
+dependencies = ["requests==2.34.2", "yt-dlp==2026.11.23", "websockets==17.4"]
+
+[project.scripts]
+milanuncios = "milanuncios_cli.cli:main"
+
+[dependency-groups]
+dev = ["pytest==9.2.0", "pytest-socket==0.8.1"]
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+# The CLI stays one runnable file at the repo root; the wheel maps it, its Chrome transport and the docs it reads into a package.
+[tool.hatch.build.targets.wheel]
+bypass-selection = true
+
+[tool.hatch.build.targets.wheel.force-include]
+"milanuncios" = "milanuncios_cli/cli.py"
+"publish_runtime.py" = "milanuncios_cli/publish_runtime.py"
+"docs" = "milanuncios_cli/docs"
+
+[tool.pytest.ini_options]
+addopts = "--disable-socket"
+testpaths = ["tests"]

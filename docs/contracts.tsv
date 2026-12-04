@@ -1,0 +1,142 @@
+account-delete	POST	monolith	users/delete-account
+activate	GET	classifieds	v3/users/{}/classifieds
+activate	PUT	classifieds	api/v1/classifieds/{}/status/ACTIVE
+activation-requirements	GET	classifieds	v1/classifieds/{}/activation-requirements
+ad-create	POST	classifieds	api/v2/classifieds
+ad-create	POST	classifieds	api/v2/classifieds/draft
+ad-create	POST	classifieds	v3/ad-media/draft
+ad-detail	GET	classifieds	api/v2/classifieds/{}
+ad-edit	GET	classifieds	v3/users/{}/classifieds
+ad-edit	PUT	classifieds	api/v2/classifieds/{}
+ad-identifiers	GET	classifieds	api/v1/classifieds/{}/identifiers
+ad-prefill	POST	classifieds	v1/ad-prefill-suggestions
+ads	GET	classifieds	v3/users/{}/classifieds
+ads-count	GET	classifieds	v1/users/{}/classifieds/count
+blocked-categories	GET	classifieds	api/v1/users/{}/classifieds/blockedCategories
+breadcrumbs	GET	searchapi	v1/breadcrumbs
+bulk-favorites	POST	monolith	api/v2/favoritos/bulkFavorites.php
+c2b-appraisal	POST	products	cars-c2b/v1/standalone-appraisal
+c2b-appraisal-request	POST	products	cars-c2b/v1/classifieds/{}/instant-offer/appraisal
+c2b-appraisal-simulation	GET	products	cars-c2b/v1/classifieds/{}/instant-offer/appraisal-simulation
+c2b-classified	GET	products	cars-c2b/v1/classifieds/{}
+c2b-contact-info	POST	products	cars-c2b/v1/standalone-appraisal/{}/contact-info
+c2b-instant-offer	GET	products	cars-c2b/v1/instant-offers/{}
+c2b-offer-update	PATCH	products	cars-c2b/v1/instant-offers/{}
+c2b-pending-appraisal-request	POST	products	cars-c2b/v1/pending-classifieds/{}/instant-offer/appraisal
+c2b-pending-appraisal-simulation	GET	products	cars-c2b/v1/pending-classifieds/{}/instant-offer/appraisal-simulation
+c2b-personal-data-form	GET	products	cars-c2b/v1/form/standalone-personal-data
+c2b-standalone-appraisal	GET	products	cars-c2b/v1/standalone-appraisal/{}
+c2b-standalone-form	GET	products	cars-c2b/v2/form/standalone/{}
+car-classifier	POST	classifieds	api/v1/classified-quality-improver/car-classifier
+car-model-rules	GET	classifieds	fieldrules/v1/carModel
+car-recommended-price	GET	classifieds	v1/car-recommended-price
+car-versions	GET	classifieds	api/v1/classifieds/{}/car-versions
+category-hierarchy	GET	searchapi	v1/categories/{}/category-hierarchy
+chat	POST	chat.stream-io-api.com	channels
+chat	POST	contact	v1/chat/session-token
+chats	POST	chat.stream-io-api.com	channels
+chats	POST	contact	v1/chat/session-token
+contact	POST	contact	v1/chat/contact
+cross-publishing	GET	classifieds	v1/cross-publishing-suggestions/{}
+delete-message	DELETE	chat.stream-io-api.com	messages/{}
+delete-message	POST	contact	v1/chat/session-token
+email-verify	PUT	userprofiles	api/v1/users/{}/email-verifications
+email-verify-request	POST	userprofiles	api/v1/users/{}/email-verification-requests
+favorite	POST	personalisation	v1/users/{}/favorites
+favorite-lead	POST	contact	v1/favourite-leads
+favorites	GET	personalisation	v1/users/{}/favorites
+favorites-clear	DELETE	personalisation	v1/users/{}/favorites
+favorites-clear	GET	personalisation	v1/users/{}/favorites
+favorites-state-changed	GET	personalisation	v1/personalisations/{}/favorites-state-changed
+hide	POST	chat.stream-io-api.com	channels
+hide	POST	chat.stream-io-api.com	channels/messaging/{}/hide
+hide	POST	contact	v1/chat/session-token
+highlight-prices	GET	products	v1/classifieds/prices
+listing create	POST	classifieds	api/v2/classifieds
+listing create	POST	classifieds	api/v2/classifieds/draft
+listing create	POST	classifieds	v3/ad-media/draft
+listing delete	DELETE	classifieds	api/v1/classifieds/{}
+listing delete	GET	classifieds	v3/users/{}/classifieds
+listing edit	GET	classifieds	v3/users/{}/classifieds
+listing edit	PUT	classifieds	api/v2/classifieds/{}
+listing pause	GET	classifieds	v3/users/{}/classifieds
+listing pause	PUT	classifieds	api/v1/classifieds/{}/status/PAUSED
+listing photo-add	GET	classifieds	api/v1/classifieds/{}/media
+listing photo-add	GET	classifieds	v3/users/{}/classifieds
+listing photo-add	POST	classifieds	v3/ad-media/draft
+listing photo-add	PUT	classifieds	api/v1/classifieds/{}/media
+listing photo-delete	GET	classifieds	api/v1/classifieds/{}/media
+listing photo-delete	GET	classifieds	v3/users/{}/classifieds
+listing photo-delete	PUT	classifieds	api/v1/classifieds/{}/media
+listing photos	GET	classifieds	api/v1/classifieds/{}/media
+listing photos	GET	classifieds	v3/users/{}/classifieds
+listing renew	GET	classifieds	v3/users/{}/classifieds
+listing renew	POST	products	v3/classifieds/{}/renew
+listing reserve	GET	classifieds	v3/users/{}/classifieds
+listing reserve	POST	classifieds	api/v1/classifieds/{}/status/reserve
+listing resume	GET	classifieds	v3/users/{}/classifieds
+listing resume	PUT	classifieds	api/v1/classifieds/{}/status/ACTIVE
+listing show	GET	classifieds	v3/users/{}/classifieds
+listing stats	GET	classifieds	v2/users/{}/classifieds/{}/stats
+listing stats	GET	classifieds	v3/users/{}/classifieds
+listing unreserve	GET	classifieds	v3/users/{}/classifieds
+listing unreserve	POST	classifieds	api/v1/classifieds/{}/status/release
+listings	GET	classifieds	v3/users/{}/classifieds
+logout	POST	authentication	v2/auth/logout
+mark-read	POST	chat.stream-io-api.com	channels
+mark-read	POST	chat.stream-io-api.com	channels/messaging/{}/read
+mark-read	POST	contact	v1/chat/session-token
+me	GET	classifieds	v1/users/{}/classifieds/count
+me	GET	products	v2/accounts/{}/balance
+me	GET	userprofiles	v1/users/{}/profiles/private
+password-reset	POST	authentication	v1/users/remember-password-requests
+pause	GET	classifieds	v3/users/{}/classifieds
+pause	PUT	classifieds	api/v1/classifieds/{}/status/PAUSED
+personal	GET	personalisation	v1/personalisations/{}/recently-viewed-ads
+product-ads	GET	products	v1/ads
+profile	GET	userprofiles	v1/users/{}/profiles/public
+profile-image	POST	userprofiles	v1/users/{}/images
+profile-location	PUT	userprofiles	api/v1/users/{}/location
+profile-name	PUT	userprofiles	api/v1/users/{}/name
+pta-form	GET	classifieds	v1/pta-form/{}
+pta-form-v2	GET	classifieds	v2/form/pta/{}
+pta-verifications	GET	userprofiles	v1/users/{}/pta-verifications/category/{}
+publication-requirements	GET	classifieds	v1/classifieds/{}/publication-requirements
+purchases	GET	payments	v1/users/{}/purchases
+recent-favorite-ads	GET	personalisation	v1/personalisations/{}/recently-related-favorite-ads
+recommendations	GET	personalisation	v1/user-recommendations/{}
+recommended-price	GET	classifieds	api/v1/classified-quality-improver/recommended-price
+related-ads	GET	monolith	api/v2/related-ads/{}
+reply	POST	chat.stream-io-api.com	channels
+reply	POST	chat.stream-io-api.com	channels/messaging/{}/message
+reply	POST	contact	v1/chat/session-token
+saved-searches	GET	userprofiles	api/v1/users/{}/savedsearches
+search	GET	searchapi	v1/listing
+search-classifieds	GET	searchapi	v3/classifieds
+search-counter	GET	searchapi	users/{}/matchcounters/{}
+search-counter-mark	POST	searchapi	users/{}/matchcounters/{}
+search-delete	DELETE	userprofiles	api/users/{}/savedsearches/{}
+search-form	GET	searchapi	v2/form/search
+search-save	POST	userprofiles	api/v2/users/{}/savedsearches
+search-update	GET	userprofiles	api/v1/users/{}/savedsearches/{}
+search-update	PUT	userprofiles	api/v1/users/{}/savedsearches/{}
+searches	GET	searchapi	users/{}/matchcounters
+seller-type	PUT	userprofiles	api/v1/users/{}/seller-type
+seo-tags	GET	searchapi	v1/seo-tags/{}
+session-user	GET	contact	v1/sessions/current/users/{}
+shipping-buyer-offers	GET	shipping	api/v1/users/{}/detailed-offers
+shipping-seller-offers	GET	shipping	api/v1/users/{}/detailed-offers
+shipping-transaction-summary	GET	shipping	api/v1/users/{}/transaction-summary
+show	POST	chat.stream-io-api.com	channels
+show	POST	chat.stream-io-api.com	channels/messaging/{}/show
+show	POST	contact	v1/chat/session-token
+transactions-latest	GET	products	v1/accounts/{}/transactions/latest
+trust-profile	GET	trust	api/profile/sdrn:milanuncios.com:user:{}
+trust-sales	GET	trust	api/v1/users/{}/sales
+trust-signals	GET	trust	api/v1/users/{}/trust-signals
+unfavorite	DELETE	personalisation	v1/users/{}/favorites/{}
+vip-ad	GET	monolith	api/v2/vip/anuncio.php
+wallet-bank-accounts	GET	wallets	api/v1/users/{}/bank-accounts
+wallet-movements	GET	wallets	api/v1/users/{}/wallets/main/movements
+wallet-sca-validation	GET	wallets	api/v1/users/{}/validations/sca
+wallet-user	GET	wallets	api/v1/users/{}

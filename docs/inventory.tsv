@@ -1,0 +1,471 @@
+method	service	route	mode	cli	source	class
+GET		https://adit.gw.coches.net/saitama/v1/features/ma	-	-	DisablePersonalizedAdvertisingUseCaseFactory.d6990271.js:1:5697	excluded:third-party ad server (coches.net saitama)
+POST		https://chat-insights.getstream.io/insights/{}	-	-	9415.09a6e4cb.js:35:366460	excluded:vendor / dynamic URL
+POST		https://ms-ma--contact-debugger.global-pre.spain.advgo.net/v1/contacts	-	-	7942.57364641.js:1:10051	excluded:internal pre-production host (not reachable from the public site)
+GET		https://ptaformbuilder-classifiedads.global-pre.spain.advgo.net/fieldrules/carModel	-	-	8511.ab7ed6dd.js:1:408458	excluded:internal pre-production host (not reachable from the public site)
+GET		https://ptaformbuilder-classifiedads.global-pre.spain.advgo.net/fieldrules/motorbikeModel	-	-	8511.ab7ed6dd.js:1:415804	excluded:internal pre-production host (not reachable from the public site)
+GET		https://ptaformbuilder-classifiedads.global-pre.spain.advgo.net/v2/form/pta/{}	-	-	8511.ab7ed6dd.js:1:421791	excluded:internal pre-production host (not reachable from the public site)
+POST		https://{}/saitama/v1/display/advertised-page	-	-	6957.fb8a318f.js:1:97768	excluded:non-milanuncios host or dynamic URL
+POST		https://{}/saitama/v2/display/advertised-page/site/{}/device/{}	-	-	6957.fb8a318f.js:1:33516	excluded:non-milanuncios host or dynamic URL
+GET		{}	-	-	9415.09a6e4cb.js:35:269495	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/api/v2/moderation/check	-	-	9415.09a6e4cb.js:35:384454	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/api/v2/moderation/config	-	-	9415.09a6e4cb.js:35:383856	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/api/v2/moderation/config/{}	-	-	9415.09a6e4cb.js:35:384065	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/api/v2/moderation/config/{}	-	-	9415.09a6e4cb.js:35:383958	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/api/v2/moderation/configs	-	-	9415.09a6e4cb.js:35:384180	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/api/v2/moderation/custom_check	-	-	9415.09a6e4cb.js:35:384932	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/api/v2/moderation/flag	-	-	9415.09a6e4cb.js:35:383161	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/api/v2/moderation/moderation_rule	-	-	9415.09a6e4cb.js:35:385204	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/api/v2/moderation/moderation_rule/{}	-	-	9415.09a6e4cb.js:35:385596	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/api/v2/moderation/moderation_rule/{}	-	-	9415.09a6e4cb.js:35:385476	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/api/v2/moderation/moderation_rules	-	-	9415.09a6e4cb.js:35:385337	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/api/v2/moderation/mute	-	-	9415.09a6e4cb.js:35:383323	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/api/v2/moderation/review_queue	-	-	9415.09a6e4cb.js:35:383722	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/api/v2/moderation/submit_action	-	-	9415.09a6e4cb.js:35:384312	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/api/v2/moderation/unmute	-	-	9415.09a6e4cb.js:35:383444	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/api/v2/moderation/user_report	-	-	9415.09a6e4cb.js:35:383583	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/app	-	-	9415.09a6e4cb.js:35:426713	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PATCH		{}/app	-	-	9415.09a6e4cb.js:35:426236	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/automod/v1/moderation/update_flags	-	-	9415.09a6e4cb.js:35:456255	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/blocklists	-	-	9415.09a6e4cb.js:35:448902	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/blocklists	-	-	9415.09a6e4cb.js:35:448835	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/blocklists/{}	-	-	9415.09a6e4cb.js:35:449156	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/blocklists/{}	-	-	9415.09a6e4cb.js:35:448968	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PUT		{}/blocklists/{}	-	-	9415.09a6e4cb.js:35:449062	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/campaigns	-	-	9415.09a6e4cb.js:35:451412	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/campaigns/query	-	-	9415.09a6e4cb.js:35:451830	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/campaigns/{}	-	-	9415.09a6e4cb.js:35:452075	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/campaigns/{}	-	-	9415.09a6e4cb.js:35:451510	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PUT		{}/campaigns/{}	-	-	9415.09a6e4cb.js:35:451957	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/campaigns/{}/start	-	-	9415.09a6e4cb.js:35:451641	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/campaigns/{}/stop	-	-	9415.09a6e4cb.js:35:452192	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/channels	-	-	9415.09a6e4cb.js:35:434007	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PUT		{}/channels/batch	-	-	9415.09a6e4cb.js:35:457690	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/channels/delete	-	-	9415.09a6e4cb.js:35:452435	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/channels/delivered	-	-	9415.09a6e4cb.js:35:457517	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/channels/read	-	-	9415.09a6e4cb.js:35:441436	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/channels/{}/query	-	-	9415.09a6e4cb.js:35:353726	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/channeltypes	-	-	9415.09a6e4cb.js:35:442282	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/channeltypes	-	-	9415.09a6e4cb.js:35:441934	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/channeltypes/{}	-	-	9415.09a6e4cb.js:35:442189	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/channeltypes/{}	-	-	9415.09a6e4cb.js:35:442001	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PUT		{}/channeltypes/{}	-	-	9415.09a6e4cb.js:35:442095	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/check_push	-	-	9415.09a6e4cb.js:35:426817	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/check_sns	-	-	9415.09a6e4cb.js:35:427389	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/check_sqs	-	-	9415.09a6e4cb.js:35:427309	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/commands	-	-	9415.09a6e4cb.js:35:441824	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/commands	-	-	9415.09a6e4cb.js:35:441508	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/commands/{}	-	-	9415.09a6e4cb.js:35:441739	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/commands/{}	-	-	9415.09a6e4cb.js:35:441567	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PUT		{}/commands/{}	-	-	9415.09a6e4cb.js:35:441653	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/devices	-	-	9415.09a6e4cb.js:35:436900	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/devices	-	-	9415.09a6e4cb.js:35:436529	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/devices	-	-	9415.09a6e4cb.js:35:436375	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/draft	-	-	9415.09a6e4cb.js:35:356744	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/draft	-	-	9415.09a6e4cb.js:35:357194	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/draft	-	-	9415.09a6e4cb.js:35:356308	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/drafts/query	-	-	9415.09a6e4cb.js:35:456434	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/event	-	-	9415.09a6e4cb.js:35:342609	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/export/users	-	-	9415.09a6e4cb.js:35:449350	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/export_channels	-	-	9415.09a6e4cb.js:35:449281	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/export_channels/{}	-	-	9415.09a6e4cb.js:35:449480	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/file	-	-	9415.09a6e4cb.js:35:342405	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/guest	-	-	9415.09a6e4cb.js:35:427486	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/hide	-	-	9415.09a6e4cb.js:35:355557	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/hook/events	-	-	9415.09a6e4cb.js:35:437238	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/image	-	-	9415.09a6e4cb.js:35:342489	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/import_urls	-	-	9415.09a6e4cb.js:35:453105	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/imports	-	-	9415.09a6e4cb.js:35:453387	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/imports	-	-	9415.09a6e4cb.js:35:453211	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/imports/{}	-	-	9415.09a6e4cb.js:35:453293	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PATCH		{}/member/{}	-	-	9415.09a6e4cb.js:35:343673	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/members	-	-	9415.09a6e4cb.js:35:343269	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/message	-	-	9415.09a6e4cb.js:35:341788	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/messages	-	-	9415.09a6e4cb.js:35:352223	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/messages/history	-	-	9415.09a6e4cb.js:35:456143	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/messages/{}	-	-	9415.09a6e4cb.js:35:444816	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/messages/{}	-	-	9415.09a6e4cb.js:35:445110	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/messages/{}	-	-	9415.09a6e4cb.js:35:443497	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PUT		{}/messages/{}	-	-	9415.09a6e4cb.js:35:443783	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/messages/{}/action	-	-	9415.09a6e4cb.js:35:349194	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/messages/{}/commit	-	-	9415.09a6e4cb.js:35:453886	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PATCH		{}/messages/{}/ephemeral	-	-	9415.09a6e4cb.js:35:444027	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/messages/{}/polls/{}/vote	-	-	9415.09a6e4cb.js:35:455179	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/messages/{}/polls/{}/vote/{}	-	-	9415.09a6e4cb.js:35:455419	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/messages/{}/reaction	-	-	9415.09a6e4cb.js:35:344359	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/messages/{}/reaction/{}	-	-	9415.09a6e4cb.js:35:345400	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/messages/{}/reactions	-	-	9415.09a6e4cb.js:35:352096	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/messages/{}/reactions	-	-	9415.09a6e4cb.js:35:434805	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/messages/{}/reminders	-	-	9415.09a6e4cb.js:35:456734	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PATCH		{}/messages/{}/reminders	-	-	9415.09a6e4cb.js:35:456639	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/messages/{}/reminders	-	-	9415.09a6e4cb.js:35:456530	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/messages/{}/replies	-	-	9415.09a6e4cb.js:35:351770	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/messages/{}/translate	-	-	9415.09a6e4cb.js:35:442362	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/messages/{}/undelete	-	-	9415.09a6e4cb.js:35:444988	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/moderation/ban	-	-	9415.09a6e4cb.js:35:439098	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/moderation/ban	-	-	9415.09a6e4cb.js:35:438998	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/moderation/flag	-	-	9415.09a6e4cb.js:35:440509	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/moderation/flags	-	-	9415.09a6e4cb.js:35:440944	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/moderation/flags/message	-	-	9415.09a6e4cb.js:35:433594	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/moderation/mute	-	-	9415.09a6e4cb.js:35:440070	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/moderation/mute/channel	-	-	9415.09a6e4cb.js:35:347935	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/moderation/reports	-	-	9415.09a6e4cb.js:35:441063	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PATCH		{}/moderation/reports/{}	-	-	9415.09a6e4cb.js:35:441183	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/moderation/unblock_message	-	-	9415.09a6e4cb.js:35:441320	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/moderation/unflag	-	-	9415.09a6e4cb.js:35:440723	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/moderation/unmute	-	-	9415.09a6e4cb.js:35:440187	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/moderation/unmute/channel	-	-	9415.09a6e4cb.js:35:348070	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/og	-	-	9415.09a6e4cb.js:35:452279	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/paywall-landings-defaults.json	-	-	6634.13abfd16.js:1:76210	excluded:vendor / dynamic URL
+GET		{}/permissions	-	-	9415.09a6e4cb.js:35:448355	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/permissions	-	-	9415.09a6e4cb.js:35:448086	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/permissions/{}	-	-	9415.09a6e4cb.js:35:448262	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/permissions/{}	-	-	9415.09a6e4cb.js:35:447994	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PUT		{}/permissions/{}	-	-	9415.09a6e4cb.js:35:448163	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/pinned_messages	-	-	9415.09a6e4cb.js:35:351983	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/polls	-	-	9415.09a6e4cb.js:35:453989	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PUT		{}/polls	-	-	9415.09a6e4cb.js:35:454190	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/polls/query	-	-	9415.09a6e4cb.js:35:455642	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/polls/{}	-	-	9415.09a6e4cb.js:35:454414	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/polls/{}	-	-	9415.09a6e4cb.js:35:454081	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PATCH		{}/polls/{}	-	-	9415.09a6e4cb.js:35:454293	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/polls/{}/options	-	-	9415.09a6e4cb.js:35:454610	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PUT		{}/polls/{}/options	-	-	9415.09a6e4cb.js:35:454893	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/polls/{}/options/{}	-	-	9415.09a6e4cb.js:35:455028	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/polls/{}/options/{}	-	-	9415.09a6e4cb.js:35:454743	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/polls/{}/votes	-	-	9415.09a6e4cb.js:35:455795	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/predefined_filters	-	-	9415.09a6e4cb.js:35:458401	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/predefined_filters	-	-	9415.09a6e4cb.js:35:457808	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/predefined_filters/{}	-	-	9415.09a6e4cb.js:35:458228	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/predefined_filters/{}	-	-	9415.09a6e4cb.js:35:457930	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PUT		{}/predefined_filters/{}	-	-	9415.09a6e4cb.js:35:458079	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/push_preferences	-	-	9415.09a6e4cb.js:35:436803	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/push_providers	-	-	9415.09a6e4cb.js:35:453712	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/push_providers	-	-	9415.09a6e4cb.js:35:453464	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/push_providers/{}/{}	-	-	9415.09a6e4cb.js:35:453579	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/query_banned_users	-	-	9415.09a6e4cb.js:35:433341	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/query_future_channel_bans	-	-	9415.09a6e4cb.js:35:433482	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/rate_limits	-	-	9415.09a6e4cb.js:35:437048	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/read	-	-	9415.09a6e4cb.js:35:350705	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/reminders/query	-	-	9415.09a6e4cb.js:35:456867	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/roles	-	-	9415.09a6e4cb.js:35:448479	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/roles	-	-	9415.09a6e4cb.js:35:448416	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/roles/{}	-	-	9415.09a6e4cb.js:35:448534	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/search	-	-	9415.09a6e4cb.js:35:343031	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/segments	-	-	9415.09a6e4cb.js:35:450004	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/segments/query	-	-	9415.09a6e4cb.js:35:451021	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/segments/{}	-	-	9415.09a6e4cb.js:35:451140	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/segments/{}	-	-	9415.09a6e4cb.js:35:450281	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PUT		{}/segments/{}	-	-	9415.09a6e4cb.js:35:450397	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/segments/{}/addtargets	-	-	9415.09a6e4cb.js:35:450542	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/segments/{}/deletetargets	-	-	9415.09a6e4cb.js:35:450883	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/segments/{}/target/{}	-	-	9415.09a6e4cb.js:35:451265	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/segments/{}/targets/query	-	-	9415.09a6e4cb.js:35:450691	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/show	-	-	9415.09a6e4cb.js:35:355694	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/stats/team_usage	-	-	9415.09a6e4cb.js:35:456987	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/stop-watching	-	-	9415.09a6e4cb.js:35:351527	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/sync	-	-	9415.09a6e4cb.js:35:448618	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/tasks/{}	-	-	9415.09a6e4cb.js:35:452334	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/threads	-	-	9415.09a6e4cb.js:35:445453	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/threads/{}	-	-	9415.09a6e4cb.js:35:445742	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PATCH		{}/threads/{}	-	-	9415.09a6e4cb.js:35:446292	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/translate	-	-	9415.09a6e4cb.js:35:442482	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/truncate	-	-	9415.09a6e4cb.js:35:346868	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/unread	-	-	9415.09a6e4cb.js:35:436617	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/unread	-	-	9415.09a6e4cb.js:35:350894	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/unread_batch	-	-	9415.09a6e4cb.js:35:436709	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/uploads/file	-	-	9415.09a6e4cb.js:35:457306	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/uploads/image	-	-	9415.09a6e4cb.js:35:457380	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/users	-	-	9415.09a6e4cb.js:35:433163	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PATCH		{}/users	-	-	9415.09a6e4cb.js:35:438196	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/users	-	-	9415.09a6e4cb.js:35:437987	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/users/block	-	-	9415.09a6e4cb.js:35:439555	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/users/block	-	-	9415.09a6e4cb.js:35:439343	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/users/deactivate	-	-	9415.09a6e4cb.js:35:438798	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/users/delete	-	-	9415.09a6e4cb.js:35:453008	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/users/live_locations	-	-	9415.09a6e4cb.js:35:439985	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+PUT		{}/users/live_locations	-	-	9415.09a6e4cb.js:35:457072	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/users/reactivate	-	-	9415.09a6e4cb.js:35:438581	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/users/restore	-	-	9415.09a6e4cb.js:35:438372	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/users/unblock	-	-	9415.09a6e4cb.js:35:439763	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+DELETE		{}/users/{}	-	-	9415.09a6e4cb.js:35:438275	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/users/{}/deactivate	-	-	9415.09a6e4cb.js:35:438682	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/users/{}/event	-	-	9415.09a6e4cb.js:35:448733	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+GET		{}/users/{}/export	-	-	9415.09a6e4cb.js:35:438895	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/users/{}/reactivate	-	-	9415.09a6e4cb.js:35:438465	excluded:Stream Chat SDK route table (vendor library bundled in 9415.js; chat is driven through api `chat*` commands)
+POST		{}/v1/leads	-	-	6634.13abfd16.js:1:74841	excluded:vendor / dynamic URL
+GET		{}/{}	-	-	5888.1b06b468.js:1:6451	excluded:vendor / dynamic URL
+GET	addetail	v1/classifieds/{}/whatsapp-intent	live	addetail-classifieds-whatsapp-intent	9520.62be235d.js:1:13920	site
+GET	addetail	v3/classifieds/{}	live	addetail-classifieds	9520.62be235d.js:1:5865	site
+GET	addetail	v4/classifieds/{}	live	addetail-classifieds-get	StatsV2UseCasesFactory.2c33ed43.js:1:7284	site
+POST	aisearchapi	v3/search/ai	dry-run	aisearchapi-search-ai-post	9211.94d3aa39.js:1:40310	site
+POST	authentication	v1/auth/reset-password	dry-run	authentication-auth-reset-password-post	2708.974bfed7.js:1:19592	site
+POST	authentication	v1/users/remember-password-requests	dry-run	password-reset	1900.44054d8e.js:1:96938	site
+POST	authentication	v2/auth/logout	dry-run	logout	1900.44054d8e.js:1:94306	site
+GET	backoffice	v1/backoffice/assessments	-	-	8511.ab7ed6dd.js:1:160736	excluded:staff back-office service (refunds, redeem, CMS pages, assessments); GET with the user session answered 403 on 24/10 (probe: milanuncios backoffice-backoffice-assessments); not an end-user feature
+POST	backoffice	v1/backoffice/assessments/{}	-	-	8511.ab7ed6dd.js:1:160089	excluded:staff back-office service (refunds, redeem, CMS pages, assessments); GET with the user session answered 403 on 24/10 (probe: milanuncios backoffice-backoffice-assessments); not an end-user feature
+GET	backoffice	v1/backoffice/pages	-	-	8511.ab7ed6dd.js:1:160564	excluded:staff back-office service (refunds, redeem, CMS pages, assessments); GET with the user session answered 403 on 24/10 (probe: milanuncios backoffice-backoffice-assessments); not an end-user feature
+POST	backoffice	v1/backoffice/pages	-	-	SeoBackwebUseCasesFactory.165ce625.js:1:31279	excluded:staff back-office service (refunds, redeem, CMS pages, assessments); GET with the user session answered 403 on 24/10 (probe: milanuncios backoffice-backoffice-assessments); not an end-user feature
+PUT	backoffice	v1/backoffice/pages	-	-	SeoBackwebUseCasesFactory.165ce625.js:1:30544	excluded:staff back-office service (refunds, redeem, CMS pages, assessments); GET with the user session answered 403 on 24/10 (probe: milanuncios backoffice-backoffice-assessments); not an end-user feature
+POST	backoffice	v1/backoffice/pages/_takeout	-	-	SeoBackwebUseCasesFactory.165ce625.js:1:27721	excluded:staff back-office service (refunds, redeem, CMS pages, assessments); GET with the user session answered 403 on 24/10 (probe: milanuncios backoffice-backoffice-assessments); not an end-user feature
+POST	backoffice	v1/backoffice/pages/delete	-	-	SeoBackwebUseCasesFactory.165ce625.js:1:29747	excluded:staff back-office service (refunds, redeem, CMS pages, assessments); GET with the user session answered 403 on 24/10 (probe: milanuncios backoffice-backoffice-assessments); not an end-user feature
+POST	backoffice	v1/backoffice/pages/redirect	-	-	SeoBackwebUseCasesFactory.165ce625.js:1:28533	excluded:staff back-office service (refunds, redeem, CMS pages, assessments); GET with the user session answered 403 on 24/10 (probe: milanuncios backoffice-backoffice-assessments); not an end-user feature
+POST	backoffice	v1/backoffice/payment/{}/refund	-	-	PaymentBackwebUseCasesFactory.d9efb0e8.js:1:13467	excluded:staff back-office service (refunds, redeem, CMS pages, assessments); GET with the user session answered 403 on 24/10 (probe: milanuncios backoffice-backoffice-assessments); not an end-user feature
+GET	backoffice	v1/backoffice/purchases	-	-	PaymentBackwebUseCasesFactory.d9efb0e8.js:1:12496	excluded:staff back-office service (refunds, redeem, CMS pages, assessments); GET with the user session answered 403 on 24/10 (probe: milanuncios backoffice-backoffice-assessments); not an end-user feature
+PUT	backoffice	v1/backoffice/purchases/{}/redeem	-	-	8511.ab7ed6dd.js:1:160863	excluded:staff back-office service (refunds, redeem, CMS pages, assessments); GET with the user session answered 403 on 24/10 (probe: milanuncios backoffice-backoffice-assessments); not an end-user feature
+POST	backoffice	v1/backoffice/signed-urls	-	-	SeoBackwebUseCasesFactory.165ce625.js:1:32110	excluded:staff back-office service (refunds, redeem, CMS pages, assessments); GET with the user session answered 403 on 24/10 (probe: milanuncios backoffice-backoffice-assessments); not an end-user feature
+POST	classifieds	api/v1/classified-quality-improver/car-classifier	dry-run	car-classifier	6634.13abfd16.js:1:67111	site
+GET	classifieds	api/v1/classified-quality-improver/recommended-price	live	recommended-price	6634.13abfd16.js:1:70867	site
+POST	classifieds	api/v1/classifieds	dry-run	classifieds-classifieds-post	6634.13abfd16.js:1:57219	site
+DELETE	classifieds	api/v1/classifieds/{}	dry-run	listing delete	AdManagementUseCasesFactory.8a7ee340.js:1:6410	site
+GET	classifieds	api/v1/classifieds/{}	live	classifieds-classifieds	6634.13abfd16.js:1:64028	site
+PUT	classifieds	api/v1/classifieds/{}	dry-run	classifieds-classifieds-put	6634.13abfd16.js:1:68157	site
+GET	classifieds	api/v1/classifieds/{}/car-versions	live	car-versions	7979.b2572dbe.js:1:15507	site
+GET	classifieds	api/v1/classifieds/{}/identifiers	live	ad-identifiers	6634.13abfd16.js:1:66154	site
+GET	classifieds	api/v1/classifieds/{}/media	live	listing photo-add,listing photo-delete,listing photos	6634.13abfd16.js:1:65121	site
+PUT	classifieds	api/v1/classifieds/{}/media	dry-run	listing photo-add,listing photo-delete	6634.13abfd16.js:1:70018	site
+PUT	classifieds	api/v1/classifieds/{}/status/ACTIVE	dry-run	activate,listing resume	6634.13abfd16.js:1:73535	site
+PUT	classifieds	api/v1/classifieds/{}/status/PAUSED	dry-run	listing pause,pause	6634.13abfd16.js:1:72882	site
+POST	classifieds	api/v1/classifieds/{}/status/release	dry-run	listing unreserve	6634.13abfd16.js:1:74190	site
+POST	classifieds	api/v1/classifieds/{}/status/reserve	dry-run	listing reserve	6634.13abfd16.js:1:72229	site
+GET	classifieds	api/v1/users/{}/classifieds/blockedCategories	live	blocked-categories	6634.13abfd16.js:1:75505	site
+GET	classifieds	api/v1/users/{}/locations/current	live	classifieds-users-locations-current	1900.44054d8e.js:1:97716	site
+GET	classifieds	api/v1/users/{}/phoneVerificationStatus	live	classifieds-users-phoneverificationstatus	8767.727070fd.js:1:9201	site
+POST	classifieds	api/v1/users/{}/verifyPhone	dry-run	classifieds-users-verifyphone-post	8767.727070fd.js:1:7426	site
+POST	classifieds	api/v2/classified-media/draft	dry-run	classifieds-classified-media-draft-post	6634.13abfd16.js:1:59216	site
+POST	classifieds	api/v2/classifieds	dry-run	ad-create,listing create	6634.13abfd16.js:1:58174	site
+POST	classifieds	api/v2/classifieds/draft	dry-run	ad-create,listing create	6634.13abfd16.js:1:63015	site
+GET	classifieds	api/v2/classifieds/{}	live	ad-detail	6634.13abfd16.js:1:64028	site
+PUT	classifieds	api/v2/classifieds/{}	dry-run	ad-edit,listing edit	6634.13abfd16.js:1:69132	site
+GET	classifieds	fieldRules/v1/bodyTypeAndDoors	live	classifieds-fieldrules-bodytypeanddoors	8511.ab7ed6dd.js:1:25656 (contract fixture)	site
+GET	classifieds	fieldRules/v1/carModel	live	classifieds-fieldrules-carmodel	9211.94d3aa39.js:1:51282	site
+GET	classifieds	fieldRules/v1/fuel	live	classifieds-fieldrules-fuel	8511.ab7ed6dd.js:1:26259 (contract fixture)	site
+GET	classifieds	fieldRules/v1/versionId	live	classifieds-fieldrules-versionid	8511.ab7ed6dd.js:1:26441 (contract fixture)	site
+GET	classifieds	fieldRules/v1/year	live	classifieds-fieldrules-year	8511.ab7ed6dd.js:1:26350 (contract fixture)	site
+GET	classifieds	fieldrules/v1/carModel	live	car-model-rules	SavedSearchUseCasesFactory.d24396b5.js:1:48442	site
+POST	classifieds	v1/ad-prefill-suggestions	dry-run	ad-prefill	6634.13abfd16.js:1:85910	site
+GET	classifieds	v1/car-recommended-price	live	car-recommended-price	6634.13abfd16.js:1:71527	site
+GET	classifieds	v1/category-trees/pta	live	classifieds-category-trees-pta	229.c65ef431.js:1:10559	site
+GET	classifieds	v1/category-trees/search	live	classifieds-category-trees-search	229.c65ef431.js:1:12067	site
+GET	classifieds	v1/classifieds/{}/activation-requirements	live	activation-requirements	4303.65d7b080.js:1:26008	site
+GET	classifieds	v1/classifieds/{}/publication-requirements	live	publication-requirements	6634.13abfd16.js:1:81010	site
+GET	classifieds	v1/cross-publishing-suggestions/{}	live	cross-publishing	6634.13abfd16.js:1:79386	site
+GET	classifieds	v1/dictionaries/cars/models	live	classifieds-dictionaries-cars-models	9211.94d3aa39.js:1:51282	site
+GET	classifieds	v1/locality/{}/localities	live	classifieds-locality-localities	LocationUseCasesFactory.da401b1d.js:1:18580	site
+GET	classifieds	v1/locations/autocomplete	live	classifieds-locations-autocomplete	LocationUseCasesFactory.da401b1d.js:1:21744	site
+GET	classifieds	v1/locations/autocomplete/{}	live	classifieds-locations-autocomplete-get	LocationUseCasesFactory.da401b1d.js:1:21744	site
+GET	classifieds	v1/locations/geocode	live	classifieds-locations-geocode	LocationUseCasesFactory.da401b1d.js:1:19531	site
+GET	classifieds	v1/locations/reverseGeocode	live	classifieds-locations-reversegeocode	LocationUseCasesFactory.da401b1d.js:1:20612	site
+GET	classifieds	v1/pta-form/{}	live	pta-form	6634.13abfd16.js:1:62026	site
+GET	classifieds	v1/users/{}/classifieds	live	classifieds-users-classifieds	8511.ab7ed6dd.js:1:20064 (contract fixture)	site
+GET	classifieds	v1/users/{}/classifieds/count	live	ads-count,me	4303.65d7b080.js:1:25231	site
+GET	classifieds	v2/form/pta/{}	live	pta-form-v2	6634.13abfd16.js:1:77077	site
+GET	classifieds	v2/pta-form/{}	live	classifieds-pta-form	6634.13abfd16.js:1:62026 same builder with version=2	site
+GET	classifieds	v2/users/{}/classifieds/{}/stats	live	classifieds-users-classifieds-stats,listing stats	StatsV2UseCasesFactory.2c33ed43.js:1:6427	site
+POST	classifieds	v3/ad-media/draft	dry-run	ad-create,listing create,listing photo-add	6634.13abfd16.js:1:60195	site
+GET	classifieds	v3/users/{}/classifieds	live	activate,ad-edit,ads,listing delete,listing edit,listing pause,listing photo-add,listing photo-delete,listing photos,listing renew,listing reserve,listing resume,listing show,listing stats,listing unreserve,listings,pause	4303.65d7b080.js:1:22548	site
+GET	contact	moderation-api/v1/reporting-reasons	live	contact-moderation-api-reporting-reasons	CreateConversationMessagingUseCase.d7b60735.js:1:6177	site
+POST	contact	moderation-api/v1/users/{}/reports	dry-run	contact-moderation-api-users-reports-post	CreateConversationMessagingUseCase.d7b60735.js:1:7142	site
+POST	contact	v1/chat/contact	dry-run	contact	CreateConversationMessagingUseCase.d7b60735.js:1:4476	site
+POST	contact	v1/chat/session-token	dry-run	chat,chats,delete-message,hide,mark-read,reply,show	CreateConversationMessagingUseCase.d7b60735.js:1:5388	site
+GET	contact	v1/classifieds/{}/phone	live	contact-classifieds-phone	9520.62be235d.js:1:12814	site
+POST	contact	v1/contact	dry-run	contact-contact-post	9520.62be235d.js:1:8355	site
+POST	contact	v1/favourite-leads	dry-run	favorite-lead	1900.44054d8e.js:1:116433	site
+POST	contact	v1/leads	dry-run	contact-leads-post	7942.57364641.js:1:9337	site
+GET	contact	v1/sessions/current/users/{}	live	session-user	1900.44054d8e.js:1:123569	site
+GET	contact	v1/stores/{}/phone	live	contact-stores-phone	StoreUseCasesFactory.8b690f3f.js:1:16958	site
+GET	contact	v2/predefined-phrases	live	contact-predefined-phrases	9520.62be235d.js:1:17318	site
+DELETE	moderation	api/v1/tasks/{}	dry-run	moderation-tasks-delete	ModerationUseCasesFactory.a16e325a.js:1:4540	site
+GET	monolith	api/freespee/contact.php	live	freespee-contact	9211.94d3aa39.js:1:33036	site
+POST	monolith	api/v1/mensajes/compartirAnuncio.php	dry-run	mensajes-compartiranuncio-post	StatsUseCasesFactory.4d814a08.js:1:7293	site
+POST	monolith	api/v2/favoritos/bulkFavorites.php	dry-run	bulk-favorites	1900.44054d8e.js:1:114656	site
+POST	monolith	api/v2/favoritos/deleteAllFavorites.php	dry-run	favoritos-deleteallfavorites-post	1900.44054d8e.js:1:113007	site
+POST	monolith	api/v2/favoritos/deleteFavorite.php	dry-run	favoritos-deletefavorite-post	1900.44054d8e.js:1:111129	site
+POST	monolith	api/v2/favoritos/favoritos.php	dry-run	favoritos-favoritos-post	1900.44054d8e.js:1:108314	site
+POST	monolith	api/v2/favoritos/insertFavorite.php	dry-run	favoritos-insertfavorite-post	1900.44054d8e.js:1:106352	site
+POST	monolith	api/v2/mensajes/contactarAnunciante.php	dry-run	mensajes-contactaranunciante-post	9520.62be235d.js:1:6967	site
+GET	monolith	api/v2/messaging/get_item_list	live	messaging-get-item-list	CreateConversationMessagingUseCase.d7b60735.js:1:3513	site
+POST	monolith	api/v2/publicar/compruebaVerificado.php	dry-run	publicar-compruebaverificado-post	6634.13abfd16.js:1:61187	site
+GET	monolith	api/v2/related-ads/{}	live	related-ads	1900.44054d8e.js:1:122622	site
+POST	monolith	api/v2/snb/listado.php	dry-run	snb-listado-post	8511.ab7ed6dd.js:1:260591 (contract fixture)	site
+GET	monolith	api/v2/vip/anuncio.php	live	vip-ad	4303.65d7b080.js:1:24482	site
+GET	monolith	api/v3/ads/{}/detailed-stats	-	-	StatsUseCasesFactory.4d814a08.js:1:6665	excluded:retired route (absent from the 28/11 bundles; stats now classifieds-users-classifieds-stats)
+GET	monolith	api/v3/classifieds/{}/tagging	live	classifieds-tagging	9520.62be235d.js:1:9537	site
+GET	monolith	api/v3/items/{}/summarized-stats	live	items-summarized-stats	8511.ab7ed6dd.js:1:161240 (contract fixture)	site
+POST	monolith	api/v3/logins	dry-run	logins-post	1900.44054d8e.js:1:93506	site
+POST	monolith	api/v3/logout	dry-run	logout-post	1900.44054d8e.js:1:94894	site
+GET	monolith	api/v3/sessions/current	live	sessions-current	1900.44054d8e.js:1:98439	site
+GET	monolith	denunciar/marca-enviada.php	live	denunciar-marca-enviada	9520.62be235d.js:1:15610	site
+POST	monolith	users/delete-account	dry-run	account-delete	1900.44054d8e.js:1:99109	site
+GET	payments	v1/fiscal-data/{}/status	live	payments-fiscal-data-status	9367.ef96849e.js:1:12680	site
+POST	payments	v1/payments	dry-run	payments-payments-post	9367.ef96849e.js:1:8226	site
+POST	payments	v1/payments/ppa	dry-run	payments-payments-ppa-post	9367.ef96849e.js:1:9457	site
+PUT	payments	v1/payments/{}	dry-run	payments-payments-put	9367.ef96849e.js:1:15892	site
+PUT	payments	v1/payments/{}/details	dry-run	payments-payments-details-put	9367.ef96849e.js:1:10647	site
+GET	payments	v1/users/{}/purchases	live	purchases	1900.44054d8e.js:1:125323	site
+DELETE	payments	v2/users/{}/billing	dry-run	payments-users-billing-delete	9367.ef96849e.js:1:14803	site
+GET	payments	v2/users/{}/billing	live	payments-users-billing	9367.ef96849e.js:1:11642	site
+PUT	payments	v2/users/{}/billing	dry-run	payments-users-billing-put	9367.ef96849e.js:1:13882	site
+GET	personalisation	v1/personalisations/{}/favorites-no-contacted	live	personalisation-personalisations-favorites-no-contacted	9211.94d3aa39.js:1:48342	site
+GET	personalisation	v1/personalisations/{}/favorites-state-changed	live	favorites-state-changed	9211.94d3aa39.js:1:46313	site
+GET	personalisation	v1/personalisations/{}/price-drops	live	personalisation-personalisations-price-drops	9211.94d3aa39.js:1:47312	site
+GET	personalisation	v1/personalisations/{}/recently-related-favorite-ads	live	recent-favorite-ads	9211.94d3aa39.js:1:45280	site
+GET	personalisation	v1/personalisations/{}/recently-viewed-ads	live	personal	9211.94d3aa39.js:1:44220	site
+GET	personalisation	v1/recommended-ads	live	personalisation-recommended-ads	1900.44054d8e.js:1:126175	site
+GET	personalisation	v1/related-items/professional-sort/{}	live	personalisation-related-items-professional-sort	9520.62be235d.js:1:11731	site
+GET	personalisation	v1/related-items/{}	live	personalisation-related-items	9520.62be235d.js:1:11731	site
+GET	personalisation	v1/user-recommendations/{}	live	recommendations	9211.94d3aa39.js:1:43304	site
+DELETE	personalisation	v1/users/{}/favorites	dry-run	favorites-clear	1900.44054d8e.js:1:113840	site
+GET	personalisation	v1/users/{}/favorites	live	favorites,favorites-clear	1900.44054d8e.js:1:109386	site
+POST	personalisation	v1/users/{}/favorites	dry-run	favorite	1900.44054d8e.js:1:107324	site
+DELETE	personalisation	v1/users/{}/favorites/{}	dry-run	unfavorite	1900.44054d8e.js:1:112095	site
+GET	personalisation	v2/related-classifieds/{}	live	personalisation-related-classifieds	8511.ab7ed6dd.js:1:404532 (contract fixture)	site
+GET	personalisation	v2/related-items/professional-sort/{}	live	personalisation-related-items-professional-sort-get	9520.62be235d.js:1:11731	site
+GET	personalisation	v2/related-items/{}	live	personalisation-related-items-get	9520.62be235d.js:1:11731	site
+GET	personalisation	v2/user-recommendations/{}	live	personalisation-user-recommendations	9211.94d3aa39.js:1:43304	site
+GET	privacy	api/v1/users/{}/consents	live	privacy-users-consents	5482.f04d78db.js:1:14889	site
+POST	privacy	api/v1/users/{}/consents	dry-run	privacy-users-consents-post	5482.f04d78db.js:1:14062	site
+POST	privacy	v1/users/{}/requests/delete	dry-run	privacy-users-requests-delete-post	5482.f04d78db.js:1:13164	site
+GET	privacy	v1/users/{}/requests/export	live	privacy-users-requests-export	5482.f04d78db.js:1:10502	site
+POST	privacy	v1/users/{}/requests/export	dry-run	privacy-users-requests-export-post	5482.f04d78db.js:1:9602	site
+GET	privacy	v1/users/{}/requests/export/files/current	live	privacy-users-requests-export-files-current	5482.f04d78db.js:1:11406	site
+GET	privacy	v1/users/{}/requests/{}/export/download	live	privacy-users-requests-export-download	5482.f04d78db.js:1:12334	site
+GET	products	cars-c2b/v1/classifieds/{}	live	c2b-classified	7979.b2572dbe.js:1:16273	site
+POST	products	cars-c2b/v1/classifieds/{}/instant-offer/appraisal	dry-run	c2b-appraisal-request	7979.b2572dbe.js:1:14712	site
+GET	products	cars-c2b/v1/classifieds/{}/instant-offer/appraisal-simulation	live	c2b-appraisal-simulation	7979.b2572dbe.js:1:13774	site
+GET	products	cars-c2b/v1/form/standalone-personal-data	live	c2b-personal-data-form	6634.13abfd16.js:1:83693	site
+GET	products	cars-c2b/v1/instant-offers/{}	live	c2b-instant-offer	7979.b2572dbe.js:1:19719	site
+PATCH	products	cars-c2b/v1/instant-offers/{}	dry-run	c2b-offer-update	7979.b2572dbe.js:1:17092	site
+POST	products	cars-c2b/v1/pending-classifieds/{}/instant-offer/appraisal	dry-run	c2b-pending-appraisal-request	7979.b2572dbe.js:1:14712	site
+GET	products	cars-c2b/v1/pending-classifieds/{}/instant-offer/appraisal-simulation	live	c2b-pending-appraisal-simulation	7979.b2572dbe.js:1:20536	site
+POST	products	cars-c2b/v1/standalone-appraisal	dry-run	c2b-appraisal	6634.13abfd16.js:1:82811	site
+GET	products	cars-c2b/v1/standalone-appraisal/{}	live	c2b-standalone-appraisal	6634.13abfd16.js:1:81724	site
+POST	products	cars-c2b/v1/standalone-appraisal/{}/contact-info	dry-run	c2b-contact-info	6634.13abfd16.js:1:84782	site
+GET	products	cars-c2b/v2/form/standalone/{}	live	c2b-standalone-form	6634.13abfd16.js:1:78235	site
+POST	products	cars-c2b/v2/instant-offers/{}/appointment	dry-run	products-cars-c2b-instant-offers-appointment-post	7979.b2572dbe.js:1:18941	site
+GET	products	cars-c2b/v2/instant-offers/{}/dealers	live	products-cars-c2b-instant-offers-dealers	7979.b2572dbe.js:1:17972	site
+GET	products	cars-c2b/v2/instant-offers/{}/dealers/next-appointment	live	products-cars-c2b-instant-offers-dealers-next-appointment	7979.b2572dbe.js:1:17972	site
+GET	products	v1/accounts/{}/transactions/latest	live	transactions-latest	1900.44054d8e.js:1:124438	site
+GET	products	v1/ads	live	product-ads	4303.65d7b080.js:1:23606	site
+GET	products	v1/classifieds/prices	live	highlight-prices	229.7e30ee2f.js:1:11438	site
+DELETE	products	v1/classifieds/{}/schedule	dry-run	products-classifieds-schedule-delete	AdManagementUseCasesFactory.8a7ee340.js:1:9396	site
+GET	products	v1/classifieds/{}/schedule	live	products-classifieds-schedule	AdManagementUseCasesFactory.8a7ee340.js:1:8327	site
+POST	products	v1/classifieds/{}/schedule	dry-run	products-classifieds-schedule-post	AdManagementUseCasesFactory.8a7ee340.js:1:10203	site
+GET	products	v2/accounts/{}/balance	live	me	7979.b2572dbe.js:1:12855	site
+POST	products	v3/classifieds/{}/renew	dry-run	listing renew,products-classifieds-renew-post	AdManagementUseCasesFactory.8a7ee340.js:1:7337	site
+GET	promotions	api/v1/users/{}/transactional-discounts/{}	-	-	PromotionsUseCasesFactory.6265dbb8.js:1:8833	excluded:retired route (28/11 bundles list it only as a URL pattern in 1900.ce8d7042.js, no call site)
+GET	searchapi	fieldRules/v1/carModel	live	searchapi-fieldrules-carmodel	9211.94d3aa39.js:1:51282	site
+GET	searchapi	users/{}/matchcounters	live	searches	SavedSearchUseCasesFactory.d24396b5.js:1:49106	site
+GET	searchapi	users/{}/matchcounters/{}	live	search-counter	SavedSearchUseCasesFactory.d24396b5.js:1:50060	site
+POST	searchapi	users/{}/matchcounters/{}	dry-run	search-counter-mark	SavedSearchUseCasesFactory.d24396b5.js:1:50906	site
+GET	searchapi	v1/ad-schemas	live	searchapi-ad-schemas	9211.94d3aa39.js:1:35462 (host: API_SEARCH_SEO/URL config has no .com value; searchapi.gw.milanuncios.com answers live, see COVERAGE.md)	site
+GET	searchapi	v1/breadcrumbs	live	breadcrumbs	9211.94d3aa39.js:1:41091	site
+GET	searchapi	v1/categories/{}	live	searchapi-categories	9211.94d3aa39.js:1:23058	site
+GET	searchapi	v1/categories/{}/category-hierarchy	live	category-hierarchy	229.c65ef431.js:1:12855	site
+GET	searchapi	v1/categories/{}/category-tree	live	searchapi-categories-category-tree	9211.94d3aa39.js:1:20567	site
+GET	searchapi	v1/crosslinks	live	searchapi-crosslinks	9211.94d3aa39.js:1:23842 (host: API_SEARCH_SEO/URL config has no .com value; searchapi.gw.milanuncios.com answers live, see COVERAGE.md)	site
+POST	searchapi	v1/dealers	dry-run	searchapi-dealers-post	GetDealersByProvinceDealersUseCase.44859a94.js:1:7760	site
+GET	searchapi	v1/dictionaries/cars/models	live	searchapi-dictionaries-cars-models	9211.94d3aa39.js:1:51282	site
+GET	searchapi	v1/dictionaries/categories	live	searchapi-dictionaries-categories	9211.94d3aa39.js:1:27484	site
+GET	searchapi	v1/dictionaries/locations	live	searchapi-dictionaries-locations	9211.94d3aa39.js:1:28271	site
+GET	searchapi	v1/dictionaries/locations/regions	live	searchapi-dictionaries-locations-regions	8511.ab7ed6dd.js:1:689582 (contract fixture)	site
+GET	searchapi	v1/dictionaries/locations/regions/55	live	searchapi-dictionaries-locations-regions-55	8511.ab7ed6dd.js:1:689688 (contract fixture)	site
+GET	searchapi	v1/dictionaries/suggestions	live	searchapi-dictionaries-suggestions	9211.94d3aa39.js:1:26569	site
+GET	searchapi	v1/listing	live	search	9211.94d3aa39.js:1:38033	site
+GET	searchapi	v1/listing/saved-searches	live	searchapi-listing-saved-searches	9211.94d3aa39.js:1:52363	site
+GET	searchapi	v1/locations	live	searchapi-locations	9211.94d3aa39.js:1:22315 (host: API_SEARCH_SEO/URL config has no .com value; searchapi.gw.milanuncios.com answers live, see COVERAGE.md)	site
+GET	searchapi	v1/pages	-	-	6351.df088e3f.js:1:9795 (host: API_SEARCH_SEO/URL config has no .com value; searchapi.gw.milanuncios.com answers live, see COVERAGE.md)	unmapped:SEO service route (6351.df088e3f.js:1:9795); searchapi.gw.milanuncios.com answers 404 `404 page not found` (gateway default, not a service error) on 24/10, so the host serving it is unknown
+GET	searchapi	v1/popular-searches/detail	live	searchapi-popular-searches-detail	9520.62be235d.js:1:10543 (host: API_SEARCH_SEO/URL config has no .com value; searchapi.gw.milanuncios.com answers live, see COVERAGE.md)	site
+GET	searchapi	v1/quickForm/search	live	searchapi-quickform-search	9211.94d3aa39.js:1:30639	site
+GET	searchapi	v1/search-listing/named-searches/near_me	live	searchapi-search-listing-named-searches-near-me	9211.94d3aa39.js:1:42031	site
+GET	searchapi	v1/seo-tags/{}	live	seo-tags	9211.94d3aa39.js:1:21347 (host: API_SEARCH_SEO/URL config has no .com value; searchapi.gw.milanuncios.com answers live, see COVERAGE.md)	site
+GET	searchapi	v1/stores/url	live	searchapi-stores-url	GetDealersByProvinceDealersUseCase.44859a94.js:1:8641	site
+GET	searchapi	v1/vehicles/aggregations	live	searchapi-vehicles-aggregations	9211.94d3aa39.js:1:50255	site
+GET	searchapi	v2/form/search	live	search-form	9211.94d3aa39.js:1:29861	site
+GET	searchapi	v2/search-urls	live	searchapi-search-urls	9211.94d3aa39.js:1:18920 (host: API_SEARCH_SEO/URL config has no .com value; searchapi.gw.milanuncios.com answers live, see COVERAGE.md)	site
+GET	searchapi	v2/search-urls/{}	live	searchapi-search-urls-get	8511.ab7ed6dd.js:1:712925 (contract fixture)	site
+GET	searchapi	v2/search/{}/certificate	live	searchapi-search-certificate	9520.62be235d.js:1:14865	site
+GET	searchapi	v3/bumpedad	live	searchapi-bumpedad	9211.94d3aa39.js:1:24817	site
+GET	searchapi	v3/classifieds	live	search-classifieds	1900.44054d8e.js:1:121700	site
+GET	searchapi	v3/pole-position-ads	live	searchapi-pole-position-ads	9211.94d3aa39.js:1:25662	site
+GET	searchapi	v3/search/aggregations	live	searchapi-search-aggregations	9211.94d3aa39.js:1:34651	site
+GET	searchapi	v3/search/aggregations/category	live	searchapi-search-aggregations-category	9211.94d3aa39.js:1:36374	site
+GET	searchapi	v3/search/count	live	searchapi-search-count	9211.94d3aa39.js:1:32321	site
+GET	searchapi	v4/search-listing/carousel	live	searchapi-search-listing-carousel	9211.94d3aa39.js:1:17980	site
+GET	shipping	api/v1/ads/{}/buyers/{}	live	shipping-ads-buyers	6065.bd36e29a.js:1:21394	site
+PUT	shipping	api/v1/buyer-offers/{}/status/accepted	dry-run	shipping-buyer-offers-status-accepted-put	6065.bd36e29a.js:1:28146 (rule above)	site
+GET	shipping	api/v1/classifieds/{}	live	shipping-classifieds	6065.bd36e29a.js:1:20499	site
+GET	shipping	api/v1/classifieds/{}/order-preview	live	shipping-classifieds-order-preview	6065.bd36e29a.js:1:15771	site
+GET	shipping	api/v1/classifieds/{}/shipment-methods	live	shipping-classifieds-shipment-methods	6065.bd36e29a.js:1:23216	site
+PUT	shipping	api/v1/offers/{}/order-status/cancelled	dry-run	shipping-offers-order-status-cancelled-put	6065.bd36e29a.js:1:28146 (rule above)	site
+PUT	shipping	api/v1/offers/{}/order-status/completed	dry-run	shipping-offers-order-status-completed-put	6065.bd36e29a.js:1:28146 (rule above)	site
+PUT	shipping	api/v1/offers/{}/status/rejected	dry-run	shipping-offers-status-rejected-put	6065.bd36e29a.js:1:28146 (rule above)	site
+GET	shipping	api/v1/pickup-points	live	shipping-pickup-points	6065.bd36e29a.js:1:19535	site
+PUT	shipping	api/v1/seller-offers/{}/order-status/{}	dry-run	shipping-seller-offers-order-status-put	6065.bd36e29a.js:1:26773	site
+PUT	shipping	api/v1/seller-offers/{}/status/{}	dry-run	shipping-seller-offers-status-put	6065.bd36e29a.js:1:26773 seller-offers status family	site
+PUT	shipping	api/v1/shipments/{}/status/{}	dry-run	shipping-shipments-status-put	6065.bd36e29a.js:1:31745	site
+GET	shipping	api/v1/users/{}/addresses	live	shipping-users-addresses	6065.bd36e29a.js:1:17673	site
+POST	shipping	api/v1/users/{}/addresses	dry-run	shipping-users-addresses-post	6065.bd36e29a.js:1:29116	site
+DELETE	shipping	api/v1/users/{}/addresses/{}	dry-run	shipping-users-addresses-delete	6065.bd36e29a.js:1:30004	site
+PUT	shipping	api/v1/users/{}/addresses/{}	dry-run	shipping-users-addresses-put	6065.bd36e29a.js:1:30836	site
+GET	shipping	api/v1/users/{}/detailed-offers	live	shipping-buyer-offers,shipping-seller-offers	6065.bd36e29a.js:1:18609	site
+GET	shipping	api/v1/users/{}/transaction-summary	live	shipping-transaction-summary	6065.bd36e29a.js:1:32572	site
+GET	shipping	api/v3/offers/{}	live	shipping-offers	6065.bd36e29a.js:1:16716	site
+POST	shipping	api/v4/buyers/{}/offers	dry-run	shipping-buyers-offers-post	6065.bd36e29a.js:1:24431	site
+PUT	shipping	api/v5/buyer-offers/{}/status/accepted	dry-run	shipping-buyer-offers-status-accepted-put2	6065.bd36e29a.js:1:28146 (rule above, sellerShipmentMethod set)	site
+GET	shipping	v1/classifieds	live	shipping-classifieds-get	6065.bd36e29a.js:1:22251	site
+POST	shipping	v1/outer/orders	dry-run	shipping-outer-orders-post	6065.bd36e29a.js:1:25413	site
+GET	stores	v2/stores	live	stores-stores	StoreUseCasesFactory.8b690f3f.js:1:16036	site
+GET	stores	v2/stores/{}	live	stores-stores-get	StoreUseCasesFactory.8b690f3f.js:1:15241	site
+GET	stores	v3/stores/{}/ads	live	stores-stores-ads	9211.d4551db6.js:1:15976	site
+PUT	taxdirective	api/v1/sellers/{}/fiscal-data	dry-run	taxdirective-sellers-fiscal-data-put	UpdateSellerFiscalDataTaxDirectiveUseCase.cc0c6aae.js:1:6043	site
+GET	trust	api/profile/sdrn:milanuncios.com:user:{}	live	trust-profile	1900.44054d8e.js:1:117241	site
+POST	trust	api/v1/reports	dry-run	trust-reports-post	9520.62be235d.js:1:16407	site
+GET	trust	api/v1/users/{}/sales	live	trust-sales	1900.44054d8e.js:1:104759	site
+GET	trust	api/v1/users/{}/trust-signals	live	trust-signals	1900.44054d8e.js:1:105550	site
+DELETE	userprofiles	api/users/{}/savedsearches/{}	dry-run	search-delete	SavedSearchUseCasesFactory.d24396b5.js:1:43741	site
+POST	userprofiles	api/v1/users/{}/email-verification-requests	dry-run	email-verify-request	1900.44054d8e.js:1:104017	site
+PUT	userprofiles	api/v1/users/{}/email-verifications	dry-run	email-verify	1900.44054d8e.js:1:103162	site
+PUT	userprofiles	api/v1/users/{}/location	dry-run	profile-location	1900.44054d8e.js:1:120744	site
+PUT	userprofiles	api/v1/users/{}/name	dry-run	profile-name	1900.44054d8e.js:1:117980	site
+GET	userprofiles	api/v1/users/{}/savedsearches	live	saved-searches	SavedSearchUseCasesFactory.d24396b5.js:1:42921	site
+GET	userprofiles	api/v1/users/{}/savedsearches/{}	live	search-update	SavedSearchUseCasesFactory.d24396b5.js:1:42172	site
+PUT	userprofiles	api/v1/users/{}/savedsearches/{}	dry-run	search-update	SavedSearchUseCasesFactory.d24396b5.js:1:46112	site
+PUT	userprofiles	api/v1/users/{}/seller-type	dry-run	seller-type	1900.44054d8e.js:1:118676	site
+POST	userprofiles	api/v2/users/{}/savedsearches	dry-run	search-save	SavedSearchUseCasesFactory.5a99b271.js:1:52673	site
+GET	userprofiles	v1/users-verifications/{}	live	userprofiles-users-verifications	8767.727070fd.js:1:10836	site
+GET	userprofiles	v1/users/{}/co2-saving	live	userprofiles-users-co2-saving	4638.483a5826.js:1:15053	site
+POST	userprofiles	v1/users/{}/images	dry-run	profile-image	1900.44054d8e.js:1:119670	site
+GET	userprofiles	v1/users/{}/profiles/private	live	me	1900.44054d8e.js:1:101860	site
+GET	userprofiles	v1/users/{}/profiles/public	live	profile	1900.44054d8e.js:1:100704	site
+GET	userprofiles	v1/users/{}/pta-verifications/category/{}	live	pta-verifications	6634.13abfd16.js:1:80299	site
+POST	userprofiles	v2/users/{}/phone-verifications	dry-run	userprofiles-users-phone-verifications-post	8767.727070fd.js:1:8357	site
+PUT	userprofiles	v2/users/{}/phone-verifications	dry-run	userprofiles-users-phone-verifications-put	8767.727070fd.js:1:10077	site
+POST	userverifications	api/v1/users/{}/verifications/2fa	dry-run	userverifications-users-verifications-2fa-post	8767.727070fd.js:1:11694	site
+GET	wallets	api/v1/payins/{}	live	wallets-payins	8938.2b0b66b4.js:1:13781	site
+GET	wallets	api/v1/payment-methods/cards/{}/status	live	wallets-payment-methods-cards-status	8938.2b0b66b4.js:1:21145	site
+GET	wallets	api/v1/preauthorizations/{}	live	wallets-preauthorizations	8938.2b0b66b4.js:1:24903	site
+PUT	wallets	api/v1/transactions/{}/direct-payments/{}	dry-run	wallets-transactions-direct-payments-put	8938.2b0b66b4.js:1:28676	site
+GET	wallets	api/v1/transactions/{}/payin	live	wallets-transactions-payin	8938.2b0b66b4.js:1:25763	site
+PUT	wallets	api/v1/transactions/{}/preauthorize	dry-run	wallets-transactions-preauthorize-put	8938.2b0b66b4.js:1:27517	site
+GET	wallets	api/v1/users/{}	live	wallet-user	8938.2b0b66b4.js:1:14652	site
+PUT	wallets	api/v1/users/{}	dry-run	wallets-users-put	8938.2b0b66b4.js:1:15862	site
+GET	wallets	api/v1/users/{}/bank-accounts	live	wallet-bank-accounts	8938.2b0b66b4.js:1:29553	site
+POST	wallets	api/v1/users/{}/bank-accounts	dry-run	wallets-users-bank-accounts-post	8938.2b0b66b4.js:1:30423	site
+DELETE	wallets	api/v1/users/{}/bank-accounts/{}	dry-run	wallets-users-bank-accounts-delete	8938.2b0b66b4.js:1:32348	site
+PUT	wallets	api/v1/users/{}/bank-accounts/{}	dry-run	wallets-users-bank-accounts-put	8938.2b0b66b4.js:1:31399	site
+POST	wallets	api/v1/users/{}/kyc-documents	dry-run	wallets-users-kyc-documents-post	8938.2b0b66b4.js:1:12942	site
+POST	wallets	api/v1/users/{}/kyc-documents/current/pages	dry-run	wallets-users-kyc-documents-current-pages-post	8938.2b0b66b4.js:1:16824	site
+POST	wallets	api/v1/users/{}/kyc-documents/current/request-validation	dry-run	wallets-users-kyc-documents-current-request-validation-post	8938.2b0b66b4.js:1:17713	site
+POST	wallets	api/v1/users/{}/kyc/session	dry-run	wallets-users-kyc-session-post	8938.2b0b66b4.js:1:35831	site
+GET	wallets	api/v1/users/{}/payment-methods	live	wallets-users-payment-methods	8938.2b0b66b4.js:1:19441	site
+POST	wallets	api/v1/users/{}/payment-methods/cards	dry-run	wallets-users-payment-methods-cards-post	8938.2b0b66b4.js:1:22146	site
+DELETE	wallets	api/v1/users/{}/payment-methods/cards/{}	dry-run	wallets-users-payment-methods-cards-delete	8938.2b0b66b4.js:1:23062	site
+GET	wallets	api/v1/users/{}/payment-methods/cards/{}	live	wallets-users-payment-methods-cards	8938.2b0b66b4.js:1:20326	site
+PUT	wallets	api/v1/users/{}/payment-methods/cards/{}/default	dry-run	wallets-users-payment-methods-cards-default-put	8938.2b0b66b4.js:1:24041	site
+PUT	wallets	api/v1/users/{}/payment-methods/{}/default	dry-run	wallets-users-payment-methods-default-put	8938.2b0b66b4.js:1:24041	site
+GET	wallets	api/v1/users/{}/validations/sca	live	wallet-sca-validation	8938.2b0b66b4.js:1:34047	site
+POST	wallets	api/v1/users/{}/validations/sca	dry-run	wallets-users-validations-sca-post	8938.2b0b66b4.js:1:33221	site
+POST	wallets	api/v1/users/{}/validations/sca-consents	dry-run	wallets-users-validations-sca-consents-post	8938.2b0b66b4.js:1:34911	site
+GET	wallets	api/v1/users/{}/wallets/main/movements	live	wallet-movements	8938.2b0b66b4.js:1:26664	site
+POST	wallets	api/v1/withdraws	dry-run	wallets-withdraws-post	8938.2b0b66b4.js:1:18559	site

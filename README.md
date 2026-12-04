@@ -1,0 +1,218 @@
+# milanuncios
+
+A command-line tool for Milanuncios, made for agents and scripts: search, your ads, chats, favourites and saved searches through the web app's own gateways (`*.gw.milanuncios.com`) and Stream Chat, with the cookie session of a Chrome profile where you are logged in. Ad creation drives an own tab of that Chrome over its DevTools (CDP) port. Public reads (`search`, `profile`, `item`) work without a login. Every change previews offline until you add `--confirm`. Version 2.2.0 ([changelog](CHANGELOG.md)), MIT licence.
+
+> Unofficial tool, not affiliated with or endorsed by Milanuncios or Adevinta. It talks to the site's private web API; automated use may breach the site's terms and get the account suspended. Use it on your own account at your own risk.
+
+## Install
+
+From a checkout with Python 3.11 or later:
+
+```sh
+git clone https://github.com/mihailmariusiondev/milanuncios-cli.git && cd milanuncios-cli
+python3 -m pip install .
+```
+
+Use an activated virtual environment if your system manages its Python installation.
+
+## Commands
+
+The task names align with wallapop-cli where both tools perform the same operation. The companion skill is in `skill/`.
+
+<!-- command-inventory:start -->
+```text
+usage: milanuncios [-h] [--json] [--confirm] [--dry-run] [--version] COMMAND ...
+
+Milanuncios for agents and scripts: the web app's own gateways and chat with your logged-in Chrome session, paced like a person (15-20 s per request).
+
+Start:
+  doctor [--live]
+      check setup offline or verify the session against the server (--live: one paced read, retry on renewal)
+  me
+      my profile, ad counts and balance
+
+Find and buy:
+  search [TEXT] [--min-price N] [--max-price N] [--category ID] [--province ID] [--shippable] [--order date|relevance] [--page P]
+      search all ads (pages of 30); quote multiword TEXT and use the specified amount as --max-price
+  item AD_ID
+      full public detail of any ad
+  profile USER_ID
+      any user's public profile
+  favorites
+      my favourite ads
+  favorite AD_ID
+      add an ad to my favourites
+  unfavorite AD_ID
+      remove an ad from my favourites (Spanish: quitar de favoritos)
+  saved-searches
+      my saved search alerts
+  search-save TEXT --category ID [--province ID]
+      save a search alert (the site requires a category for keyword alerts)
+  search-delete SEARCH_ID
+      delete a saved search
+  contact AD_ID TEXT
+      first message to a seller about an ad (starts the chat)
+
+Chats:
+  inbox [--unread] [-n N] [--page P]
+      my chats with the unread total; ids for chat/reply
+  chat CONVERSATION [-n N]
+      messages of one chat (id, or part of the ad title or person)
+  reply CONVERSATION "TEXT"
+      send a message and read it back (quote the text)
+  mark-read CONVERSATION
+      mark a chat as read (sends the read receipt)
+  hide CONVERSATION
+      hide a chat from my inbox
+  show CONVERSATION
+      show a hidden chat again
+
+My listings (AD_ID = legacy id, uuid or part of the title, from `listings`):
+  listings [--status ACTIVE|PAUSED] [--keyword K] [-n N]
+      my ads (active by default) with legacy id, status, reservation, photos
+  listing show AD_ID
+      one ad with its photos (ad.media.images)
+  listing stats AD_ID
+      its visit statistics
+  listing renew AD_ID
+      renew it (the web’s «renovar» for a live ad; the site may refuse)
+  listing edit AD_ID [--price EUR] [--title T] [--description D] [--condition C]
+      change it; other fields keep their value
+  listing pause AD_ID
+      hide the ad
+  listing resume AD_ID
+      publish a paused ad again (Spanish: volver a publicar un anuncio pausado)
+  listing reserve AD_ID
+      set a new reservation
+  listing unreserve AD_ID
+      clear/remove the reservation and make the ad available again (Spanish: quitar la reserva)
+  listing delete AD_ID
+      delete it for good
+  listing photos AD_ID
+      its photos
+  listing photo-add AD_ID FILE...
+      add photos
+  listing photo-delete AD_ID PHOTO
+      remove a photo (position or id)
+  listing options --category CAT
+      fields and allowed values before publishing
+  listing create --category CAT --title T --description D --price EUR --condition C --photo FILE...
+      publish a new ad (preview prints content_sha256)
+
+Shipping:
+  deliveries [--buyer]
+      my Milanuncios Express shipments as seller; --buyer: the ones I am receiving
+
+Maintenance:
+  selftest [--live]
+      run CLI checks offline or against live read tasks
+  drift [--live]
+      has the site changed since the saved reference
+
+Writes (reply, contact, listing edit/renew/pause/resume/reserve/delete/create, favorite...) only preview: add --confirm to execute.
+Advanced endpoint help (255 commands): `milanuncios api --help`; run one as `milanuncios api NAME` (or plain `milanuncios NAME`). Arguments: `milanuncios COMMAND --help`.
+
+positional arguments:
+  COMMAND
+
+options:
+  -h, --help  show this help message and exit
+  --json      machine output: {"schema_version":2,"ok":true,"outcome":"ok|preview","exit_code":0,"
+              data":..,"error":null}; errors {"ok":false,"outcome":SLUG,"exit_code":N,"data":null,
+              "error":{code:SLUG,message,retryable,write_happened,writes,next_step,http,hint}};
+              accepted before or after the command
+  --confirm   execute writes; without it every write only previews (method, URL, body)
+  --dry-run   explicit preview (the default); wins over --confirm
+  --version   show program's version number and exit
+
+Exit codes: 0 ok or offline preview; 1 local failure (bad local input, unexpected response shape); 2 usage; 3 authentication: not logged in or session expired; 4 response drift, upstream unavailable or rejected, or a write that may have landed (write_unverified: read it back, never retry); 5 STOP: HTTP 403/429 or captcha; cool-down stored, every later command halts. Every write previews offline unless --confirm (abbreviated flags are rejected). Pagination: -n/--limit N, --page P.
+```
+<!-- command-inventory:end -->
+
+## Examples
+
+The ad ID shown in the edit preview is fictional.
+
+```bash
+milanuncios --json doctor            # offline; `doctor --live` checks the private profile
+milanuncios search bicicleta --max-price 100        # works logged out, even without a Chrome profile
+milanuncios --json inbox --unread
+milanuncios --json reply CONVERSATION "si, sigue disponible"      # preview; add --confirm to send
+milanuncios --json listings --status PAUSED
+milanuncios --json listing edit 910030001 --price 90             # preview
+```
+
+## Advanced commands
+
+`milanuncios api --help` lists endpoint commands for more specialized tasks. Run one as `milanuncios api NAME ...`. Existing seller workflows can still use `ads`, `pause`, `activate`, `ad-edit` and `ad-create`. `chats` and `chat` keep their JSON keys.
+
+## Configuration
+
+Every setting is read in this order: the environment variable, then the optional file `${XDG_CONFIG_HOME:-~/.config}/milanuncios-cli/config` ([example](config.example)), then the generic default. That file holds non-secret settings only, one `KEY=VALUE` per line (`#` starts a comment, surrounding quotes are dropped). A process started with a bare environment (a service, a scheduler, an agent gateway) therefore still finds your setup.
+
+All settings are optional. The session comes from the configured Chrome profile's cookies.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MILANUNCIOS_CHROME_PROFILE` | `~/.config/google-chrome` | Chrome user-data directory whose cookies hold the Milanuncios session |
+| `MILANUNCIOS_CDP_PORT` | `9222` | DevTools port of that Chrome (cookie refresh and `ad-create`); start Chrome with `--remote-debugging-port` |
+| `MILANUNCIOS_STATE` | `~/.local/state/milanuncios` | shared request clock, cool-down, last bundle seen, publish receipts |
+| `MILANUNCIOS_BROWSER_CMD` | unset | command that starts your Chrome, only shown in the login hint |
+
+## Auth
+Chrome cookies of that profile via yt-dlp's cookie code. Gateways take the cookies plus `X-MA-User-Id` (cookie `ma_uid`), `X-MA-Client: WEB`, `X-Adevinta-Channel: web-desktop`, `x-adevinta-skip-csrf`. Chat: `POST contact.../v1/chat/session-token` -> Stream Chat JWT (public api key from the bundle, `stream-auth-type: jwt`). Nothing stored or printed. `doctor` says what is missing.
+Account reads, including `doctor --live`, share the same Chrome renewal. If the cookie or JWT reports expiry within 60 seconds, the CLI asks Chrome to renew before the request. When the expiry is unavailable, the first HTTP 401 triggers renewal and the read is retried once if Chrome supplies a new cookie. The CLI opens and closes its own `mis-anuncios` tab over CDP and waits for the cookie database. The web app owns the refresh grant and refresh-cookie rotation. A preview makes no request, and writes are never renewed or replayed.
+
+## Pacing and halt (Milanuncios blocks fast clients)
+One request at a time, **15-20 s apart** (jittered), clock shared by every process (`clock` in the state dir); the clock's `flock` is held through the request and the cool-down is checked while holding it. The first 403, 429 or captcha (a captcha content type, or an HTML page mentioning it; a JSON answer that contains the word is not a STOP), from the API or the Chrome transport, stops the command with exit 5 and writes a cool-down (`Retry-After` as sent, from the Chrome transport too, else 1 h; no 6 h cap) that refuses every later request, from any process, until it ends; `doctor` shows it (`data.halt`) and `doctor --live` exits 5 while it runs. After it ends try ONE read; if blocked again open milanuncios.com in Chrome and solve it by hand. Never retry or loop; no parallel Milanuncios automation; writes are never retried (Chrome session renewal applies to reads only).
+
+## Output contract
+`--json` and `--confirm`/`--dry-run` work before or after the command; abbreviated flags (`--conf`) are usage errors. Family envelope, schema 2: `{"schema_version":2,"ok":true,"outcome":"ok|preview","exit_code":0,"data":...,"error":null}` (`next_page`, `total` on paged reads; a preview's `data.requests[]` holds `{method, url, body}` objects, `body` parsed when it is JSON, else the printed note). Errors, usage errors included: `"ok":false,"data":null,"error":{"code","message","retryable","write_happened","writes","next_step","http","hint"}`; `code` is the outcome slug (`local_error`, `usage`, `auth`, `upstream_error`, `write_unverified`, `halted`). Schema 1 had `error.code` = the exit code and no `data`/`error` keys on some envelopes. `write_happened` is `true` (a write landed), `null` (sent, result unknown) or `false`; `writes[]` lists each write request with its own `landed`, so a later failure never hides an earlier landed write.
+
+Exit codes (family table of 28/11/2026, also in `doctor --json` `data.exit_codes`): 0 ok or preview · 1 local failure (bad local input, unexpected response shape) · 2 usage · 3 auth (not logged in) · 4 upstream unavailable or rejected, or `write_unverified` (a write was sent and then got a 5xx, 408, network error, timeout or a redirect it did not follow: read it back, never retry) · 5 STOP (403/429/captcha). Before it, 1 also covered API and network errors. `-n/--limit` (1-50) and `--page` on paged reads; `chat -n` 1-300. `chats`/`chat` keep their keys (`id, with, ad, last_at, last_from, last, last_id`; messages `id, at, from, text`).
+
+`milanuncios --json doctor` is offline and exits 0: version, exit table, `auth_source` (`chrome-session` or `none`), the credential names it reads (never values), whether the login cookies are present (`ma_uid`, `ASC` expiry), state paths, any cool-down, and `data.next_step` when something is missing. With `--live`, the CLI reads the private profile without following redirects. If the server returns 401, the CLI uses the shared renewal and can retry the read once. If recovery fails, exit 3 includes a `next_step` for the Chrome session. 403/429/captcha exits 5, and other failures exit 4.
+
+The named task routes with a schema in `docs/read-schemas.json` validate every JSON response before parsing it. A missing or changed required field returns exit 4 with `outcome: "drift"` and the command and field path. A changed optional field adds a warning when the command can still return data. Advanced routes without a schema retain their existing behavior.
+
+`milanuncios --json drift` is offline. It compares commands that use a fixed route with `docs/inventory.tsv` and checks that a saved search response shape exists. A mismatch is `data.drift: true`. Missing or empty reference files cause exit 1. `drift --live` (two paced anonymous GETs) compares the home page's `main.*.js` and webpack chunk map with the last one seen (stored in the state dir) and the key shape of a public `search` with `docs/drift-shape.json` (missing snapshot keys outside the task schema are listed as optional); a home page without its bundle markers is also `data.drift: true` (not an upstream error); Required search fields are checked by the task schema before the shape comparison. `data.drift` true means rebuild the inventory (`tools/fetch-bundles.py ma DIR`, then COVERAGE.md "Reproduce"). `drift --live --record` rewrites the reference after a deliberate update.
+
+## Writes are previews until `--confirm`
+Every write (listing changes, favourites, saved searches, `hide/show`, `mark-read`, `delete-message`, `reply`, profile and identity changes, generated action writes) prints its method, full URL (query included) and whole body (form fields and file names for uploads) and sends nothing (`outcome: "preview"`, `data.requests[]`); secret fields show as `[REDACTED]`, and the session headers (cookies, `X-MA-*`) are added only when executing. Previews are network-free and need no login or Chrome profile (a placeholder stands in for your user id): no Stream session, no lookup read; values only a read can supply print as `<legacy-id-of:KEY>` or "read when executing". Only `--confirm` sends; `--dry-run` forces the preview and wins. `activate` and `ad-create --confirm` publish publicly: approve that exact content first.
+
+## Endpoint commands
+`docs/inventory.tsv` maps commands to the service routes they use. Generated commands in `docs/actions.tsv` accept `milanuncios api NAME [ID...] [--param K=V] [--data JSON]`. Writes preview unless `--confirm`. Run `milanuncios api --help` for the advanced inventory.
+
+Secrets never go in process arguments: a write whose `--data`, `--param`, `--target` or `--attr` carries a secret-looking key (password, token, authorization, cookie, secret, card, cvv, iban, api_key, at any JSON depth) or a bearer/JWT value is refused with exit 2 before anything is built. Pipe such a body with `--data-stdin` (every `--data` write accepts it). `email-verify` requires its verification token in a JSON object on stdin.
+
+Ad ids: `ads` shows the uuid and the legacy id; management commands take the legacy id, the uuid or a title fragment. Check each command's help for its specific ID and pagination requirements.
+
+## Checks (no network unless stated)
+
+`milanuncios selftest` checks diagnostics, drift references and offline previews. `milanuncios selftest --live` checks the read tasks, discovers IDs from search, your listings and inbox, and uses the shared request clock. It stops probing on a service block and returns a nonzero exit when any check fails. Use `--json` for per-command results (`data.checks` on success, `checks` alongside the failure envelope).
+- `uv run --with requests --with yt-dlp python tools/probe-contracts.py ./milanuncios > docs/contracts.tsv` : the requests every hand-written command really sends (what `docs/inventory.tsv` trusts).
+- `uv run --with requests --with yt-dlp python tools/probe-contracts.py ./milanuncios --secrets` : leak test, exit 1 if a synthetic token/password reaches any output, preview or error (dry-run and live, HTTP 200 and 500, text and `--json`).
+- `uv run --with requests --with yt-dlp --with websockets python tools/test-contract.py` (envelope, abbreviated flags rejected, network-free previews, cool-down, write stages, redirects) and `uv run --with requests --with yt-dlp --with websockets python tools/test-create.py`: offline contract and create-flow tests.
+
+## Publish one ad
+
+`listing create` goes through the logged-in Chrome on its CDP port (an own tab, closed afterwards). Start with `listing options --category phones/Xiaomi` to read current fields/choices, then preview: `listing create --title ... --description ... --price 130 --category phones/Xiaomi --condition ALMOST_NEW --photo /absolute/back.jpg --photo /absolute/front.jpg` (network-free, no Chrome tab; it prints `content_sha256`, which binds every input, the photo bytes and the CLI code). Numeric category IDs work too; the brand selector is read from the site. The Xiaomi form requires condition, title (max 40), description (15-3000), price, private seller and location; no separate model/storage fields (put them in title/description). `--attr KEY=VALUE` takes the supported fields of the category; `--weight NONE` = hand delivery; shipping creation is unverified. The `listing create` preview needs no login or Chrome. `listing options` and `listing create --confirm` stop offline with exit 3 and a `next_step` when the Chrome profile has no Milanuncios login.
+
+`--confirm` needs `--approval-digest <content_sha256>` of the approved preview (anything changed: exit 2, nothing written). It then reads the form and your ads in that Chrome, validates the fields, refuses duplicates, creates one draft, uploads every photo (`POST /v3/ad-media/draft`, `userId` + multipart `media`), then creates the ad with `images: {images: [{id, sorting}]}`, and reads back the ids, listing fields, photo ids and public URL. Durable result: `publish-evidence/<hash>.json` in the state dir (UUID, legacy ID, URL, photos or the precise incomplete stage). Partial/uncertain writes exit nonzero: inspect before retrying. A failed attempt that only created a draft resumes with `--draft-id UUID` (never a second draft; matching existing ads are refused). Never publish several ads in a row.
+
+Uploads use the web widget's 1080px bound, JPEG quality .8 and original aspect ratio; source files stay untouched.
+
+## Tests and packaging
+
+Run `uv run --locked pytest` for the offline tests. The wheel includes the CLI, Chrome transport and the files used for route and response validation. See [Route coverage](COVERAGE.md) for regeneration.
+
+## Release
+
+Version 2.2.0. See the [changelog](CHANGELOG.md), [MIT licence](LICENSE) and [security reporting instructions](SECURITY.md).
+
+## Troubleshooting
+- Exit 3 `auth`: no `ma_uid` cookie in `MILANUNCIOS_CHROME_PROFILE`; sign in to milanuncios.com in that Chrome by hand. A 401 on a read opens one Chrome tab on the CDP port to let the site renew its cookie; if Chrome is not on `MILANUNCIOS_CDP_PORT`, that renewal is skipped.
+- Exit 5 `halted`: Milanuncios answered 403, 429 or a captcha; wait for the cool-down (`doctor` shows it), then try ONE read.
+- Commands feel slow: requests are paced 15-20 s apart on purpose.
+- Exit 4 `drift`: inspect the reported field and run offline `milanuncios drift` to check the route inventory.
+- Exit 4 `write_unverified`: a write may have landed; read the ad or chat back, never resend.

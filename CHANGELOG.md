@@ -1,0 +1,36 @@
+# Changelog
+
+## Unreleased
+
+- Generate the command inventory from CLI help and add an example configuration.
+- Use fictional ad and chat fixtures.
+
+- Share one Chrome session renewal across account reads and `doctor --live`. Try renewal before a known expiry and retry a rejected read once after a successful renewal.
+- Include the drifting field in selftest failures and warn about missing or empty optional response fields.
+
+- Added offline and live `selftest`. Chat reads look up existing channels through the filtered channel list.
+- Validate JSON on task reads and report missing required fields as `drift`. Use the task schema to distinguish missing required fields from optional search snapshot keys.
+
+- Keyword alerts require `search-save TEXT --category ID`. Use `--province ID` as an additional location filter.
+- Show the publisher and transaction type in the offline listing creation preview, and show the image IDs and sort positions in photo previews.
+- Allow at least 15 seconds between Milanuncios CLI requests.
+
+- Breaking: removed seven internal commands: `authentication-auth-token-post`, `authentication-tmx-session-id-generate-post`, `auto-logins-post`, `classifieds-maps-signature-put`, `searchapi-banners-fotocasa`, `searchapi-search-tracking` and `trust-token-post`.
+- Breaking: use `listing delete`, `listing options`, `listing photos`, `listing photo-add`, `listing photo-delete`, `listing unreserve` and `listing reserve` in place of `ad-delete`, `create-options`, `media`, `photo-add`, `photo-delete`, `release` and `reserve`. Use `contact-classifieds-phone` in place of the fixture-derived `contact-classifieds-phone-get`.
+- Breaking: `email-verify` takes a JSON object containing the token through `--data-stdin`. The positional token was visible to other local processes.
+- Kept working seller aliases `ads`, `pause`, `activate`, `ad-edit` and `ad-create` out of advanced help. Added a command audit and updated offline drift to check nested commands.
+
+- `listing stats AD_ID`: the ad's visit statistics (views, favourites, shares) from the web's stats route; read once live to confirm it takes the legacy id.
+- `listing renew AD_ID`: the web's «renovar» (POST products v3/classifieds/{id}/renew, no body); preview unless `--confirm`, never executed.
+- `listing show` no longer repeats the photos: they are in `ad.media.images` (the extra `/media` request and the `media` key are gone).
+
+## 2.2.0 (2026-11-29)
+
+- Task layer as the front door: `milanuncios --help` lists only task commands grouped by job, with the same names as wallapop-cli where the job is the same.
+- New task commands: `inbox [--unread]` (chats plus the unread total), `item AD_ID` (public ad detail), `listings` (same as `ads`), `deliveries [--buyer]`, and the `listing` group (`show`, `photos`, `edit`, `pause`, `resume`, `reserve`, `unreserve`, `delete`, `photo-add`, `photo-delete`, `options`, `create`).
+- Advanced layer: `milanuncios api --help` lists every endpoint command; `milanuncios api NAME` runs one. Every old command name still works at the top level.
+- MIT licence, security policy.
+
+## 2.1.0 (2026-11-28)
+
+- Family contract: JSON envelope v2, documented exit table, every write previews unless `--confirm`, 5-10 s shared pacing and cool-down on 403/429/captcha, offline `doctor` and `drift`, packaging and offline test suite.

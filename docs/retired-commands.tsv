@@ -1,0 +1,16 @@
+name	category	method	service	route	evidence
+ad-delete	b	-	-	-	Same handler and arguments as listing delete
+authentication-auth-token-post	a	POST	authentication	v4/auth/token	1900.44054d8e.js:1:16153: Internal Chrome cookie refresh and rotation described under Auth in the README
+authentication-tmx-session-id-generate-post	a	POST	authentication	v1/tmx-session-id/generate	2708.974bfed7.js:1:20357: ThreatMetrix session identifier used by the web authentication flow
+auto-logins-post	a	POST	monolith	api/v3/auto-logins	1900.44054d8e.js:1:99859: Web session auto-login handshake; the CLI uses the user's existing Chrome session
+classifieds-maps-signature-put	a	PUT	classifieds	v1/maps/signature	LocationUseCasesFactory.da401b1d.js:1:22621: Map widget request signing in LocationUseCasesFactory
+contact-classifieds-phone-get	b	GET	contact	v1/classifieds/{}/phone*	8511.ab7ed6dd.js:1:111683 (contract fixture): Fixture URL matcher ends in a literal wildcard; contact-classifieds-phone uses the concrete phone route and supports query params
+create-options	b	-	-	-	Same handler and arguments as listing options
+media	b	-	-	-	Same handler and arguments as listing photos
+photo-add	b	-	-	-	Same handler and arguments as listing photo-add
+photo-delete	b	-	-	-	Same handler and arguments as listing photo-delete
+release	b	-	-	-	Same handler and arguments as listing unreserve
+reserve	b	-	-	-	Same handler and arguments as listing reserve
+searchapi-banners-fotocasa	a	GET	searchapi	v1/banners/fotocasa	9211.94d3aa39.js:1:33812: Fotocasa ad banner in the search UI
+searchapi-search-tracking	a	GET	searchapi	v1/search-tracking	9211.94d3aa39.js:1:37184: Search UI tracking request
+trust-token-post	a	POST	trust	api/v1/token	1900.44054d8e.js:1:115536: Trust service session token, separate from the actual trust and reporting operations
