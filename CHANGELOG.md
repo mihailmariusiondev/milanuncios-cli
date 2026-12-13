@@ -5,7 +5,7 @@
 - Generate the command inventory from CLI help and add an example configuration.
 - Use fictional ad and chat fixtures.
 
-- Share one Chrome session renewal across account reads and `doctor --live`. Try renewal before a known expiry and retry a rejected read once after a successful renewal.
+- Renew the session over HTTP (refresh cookie to a short-lived bearer) for account reads and `doctor --live`, with no Chrome tab; retry a rejected read once after a successful renewal.
 - Include the drifting field in selftest failures and warn about missing or empty optional response fields.
 
 - Added offline and live `selftest`. Chat reads look up existing channels through the filtered channel list.

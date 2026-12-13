@@ -16,7 +16,7 @@ Use the installed `milanuncios` command. `milanuncios --help` lists the task com
 
 ## Start with doctor
 
-`milanuncios --json doctor` is offline. It reports whether the Chrome profile holds the Milanuncios login cookies, the state paths and any cool-down. If `data.halt.active` is true, stop: Milanuncios blocked us (403/429/captcha) and every command refuses until `data.halt.until`. If `data.next_step` asks for a login, ask the user to log in to milanuncios.com in the Chrome profile `MILANUNCIOS_CHROME_PROFILE` points to; never log in with a password and never click through pages in that Chrome. `doctor --live` checks the private profile without following redirects. Like other account reads, it can renew the session in a CLI-owned Chrome tab and retry once after HTTP 401. It attempts renewal before the read if the cookie or JWT reports expiry within 60 seconds. When recovery fails, follow `data.next_step` or `error.next_step`.
+`milanuncios --json doctor` is offline. It reports whether the Chrome profile holds the Milanuncios login cookies, the state paths and any cool-down. If `data.halt.active` is true, stop: Milanuncios blocked us (403/429/captcha) and every command refuses until `data.halt.until`. If `data.next_step` asks for a login, ask the user to log in to milanuncios.com in the Chrome profile `MILANUNCIOS_CHROME_PROFILE` points to; never log in with a password and never click through pages in that Chrome. `doctor --live` checks the private profile without following redirects. Like other account reads, it renews the session over HTTP (refresh cookie, no browser) and retries once after HTTP 401. When recovery fails, follow `data.next_step` or `error.next_step`.
 
 ## Pace is the safety
 

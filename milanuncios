@@ -266,35 +266,22 @@ def chrome_session():
 
 
 def refresh_session(s):
-    """Let the web app rotate its credentials in an owned tab, then reload from Chrome."""
-    s.renew_session = False
-    old = s.asc.value if s.asc else None
-
-    def updated():
-        ck = chrome_cookies()
-        if "ma_uid" in ck and ck["ma_uid"].value == s.uid and "ASC" in ck and ck["ASC"].value != old:
-            if getattr(s, "browser", False):
-                s.asc = ck["ASC"]
-            else:
-                set_cookies(s, ck)
-            return True
-        return False
-
+    """Renew like the web app, over HTTP and without a browser: the refresh cookie (the gateway does not rotate it, so Chrome's copy stays valid)
+    buys a JWT that lives about 30 s, sent as X-Adevinta-Bearer. One failed renewal ends the attempts."""
+    s.renew_session = False  # also stops this request from renewing itself
     try:
-        with pace(from_end=True):
-            if updated():
-                return True
-            with chrome_session() as browser:
-                for _ in range(20):
-                    if updated():
-                        return True
-                    browser._wait(3)
-                    browser._check_challenge()
-                return updated()
+        token = gw(s, "POST", "authentication", "/v4/auth/token", json={"clientId": "all-ma--web", "grantType": "refresh_token"})["session"]["accessToken"]["token"]
+        _, payload, _ = token.split(".")
+        s.bearer_exp = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["exp"]
     except CliError as error:
-        if error.code != 3:
+        if error.code not in (3, 4):
             raise
-    return False
+        return False
+    except (KeyError, TypeError, ValueError):
+        return False
+    s.hdr["X-Adevinta-Bearer"] = token
+    s.renew_session = True
+    return True
 
 
 NO_UID = "<my-user-id>"
@@ -303,7 +290,7 @@ NO_UID = "<my-user-id>"
 def later(key):
     """Placeholder a network-free preview prints for a value only a read can supply; the read runs when executing."""
     return f"<legacy-id-of:{urllib.parse.quote(str(key))}>"  # resolved by a read when executing; no spaces, so the URL stays one token
-RENEW_STEP = "Milanuncios rejected the short-lived ASC cookie. Open milanuncios.com/mis-anuncios/ in the configured Chrome to renew the web session, then rerun `doctor --live`"
+RENEW_STEP = "Milanuncios rejected the session and its refresh cookie. Log in again at milanuncios.com in the configured Chrome, then rerun `doctor --live`"
 BROWSER_CMD = setting("MILANUNCIOS_BROWSER_CMD")  # optional command that starts that Chrome, shown in the login hint
 LOGIN_STEP = "log in to milanuncios.com in the Chrome profile at MILANUNCIOS_CHROME_PROFILE" + (f" (start it with `{BROWSER_CMD}`)" if BROWSER_CMD else "") + "; never with a password from the CLI"
 
@@ -374,7 +361,7 @@ READ_SCHEMAS = json.loads((Path(__file__).resolve().parent / "docs" / "read-sche
 def send(s, method, url, **kw):
     """Paced request. 403/429/captcha -> STOP (exit 5, never retried). Non-2xx -> CliError. Writes are only printed under --dry-run when `write=True`.
     Only GETs follow redirects: a 307/308 would replay a write's method and body outside this gate."""
-    write = kw.pop("write", False); raw = kw.pop("raw", False); redirects = kw.pop("redirects", method == "GET")
+    write = kw.pop("write", False); raw = kw.pop("raw", False); redirects = kw.pop("redirects", method == "GET"); renewed = kw.pop("renewed", False)
     if write and DRY:  # the whole request: query kept, body untruncated, form fields and file names shown
         body = kw["json"] if "json" in kw else {**(kw.get("data") or {}), **{k: v[0] for k, v in (kw.get("files") or {}).items()}} or ""
         preview(f"{method} {url} " + json.dumps(redact(body), ensure_ascii=False)); return None
@@ -384,9 +371,9 @@ def send(s, method, url, **kw):
     gateway = host == "milanuncios.com" or host.endswith(".milanuncios.com")
     renewable = (gateway and not write and getattr(s, "uid", None)
                  and getattr(s, "renew_session", False))
-    expires = getattr(s, "asc_expires", None)
-    if renewable and expires is not None and expires <= time.time() + 60:
-        refresh_session(s)
+    expires = getattr(s, "bearer_exp", None) or getattr(s, "asc_expires", None)  # the bearer lives ~30 s: renew before the paced request can outlast it
+    if renewable and expires is not None and expires <= time.time() + (25 if hasattr(s, "bearer_exp") else 60) and refresh_session(s):
+        kw["headers"] = {**kw.get("headers", {}), "X-Adevinta-Bearer": s.hdr["X-Adevinta-Bearer"]}
     with pace():
         if write: STAGES.append(stage := {"request": what, "landed": None})
         try:
@@ -399,8 +386,9 @@ def send(s, method, url, **kw):
             secs = halt(retry_after(r))
             raise CliError(f"STOP: {what} -> HTTP {r.status_code} (rate limit / captcha); cool-down {int(secs)} s (Retry-After {r.headers.get('Retry-After') or 'absent, 1 h default'})", 5, r.status_code, "wait for the cool-down shown by `milanuncios doctor`, then try one read")
     if r.status_code == 401:
-        if renewable and s.renew_session and refresh_session(s):
-            return send(s, method, url, raw=raw, redirects=redirects, **kw)
+        if renewable and not renewed and s.renew_session and refresh_session(s):  # one renewal per request
+            kw["headers"] = {**kw.get("headers", {}), "X-Adevinta-Bearer": s.hdr["X-Adevinta-Bearer"]}
+            return send(s, method, url, raw=raw, redirects=redirects, renewed=True, **kw)
         hint = RENEW_STEP if gateway and getattr(s, "uid", None) else LOGIN_STEP
         if host == urllib.parse.urlsplit(STREAM).hostname:
             hint = "run `milanuncios inbox` to acquire a fresh chat token; if that fails, run `milanuncios doctor --live`"
@@ -1552,7 +1540,7 @@ def main():
             with ExitStack() as stack:
                 with pace(from_end=True):
                     browser = stack.enter_context(chrome_session())
-                browser.renew_session = args.cmd == "create-options"
+                browser.renew_session = False  # this session is Chrome's own tab: its page renews the cookies itself
                 browser.asc = ck.get("ASC")
                 browser.asc_expires = asc_expiry(browser.asc)
                 return args.fn(browser, args) or 0

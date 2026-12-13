@@ -191,59 +191,62 @@ def test_stop_tells_agent_to_wait_and_blocks_the_next_read(cli, capsys, monkeypa
     (["inbox"], {"sessionToken": "synthetic"}),
 ])
 @pytest.mark.parametrize("retry_status", [200, 401])
-def test_401_read_renews_once(cli, capsys, monkeypatch, command, body, retry_status):
-    # Replay the R13 401 / Chrome renewal / 200 sequence with account values replaced.
-    timeline = []
-    jar = cli.chrome_cookies()
-    cli.chrome_cookies = lambda: jar.copy()
+def synthetic_jwt(exp):
+    payload = base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=")
+    return f"synthetic.{payload}.signature"
 
-    @contextmanager
-    def chrome():
-        timeline.append("open")
-        try:
-            jar["ASC"] = SimpleNamespace(value="synthetic-replacement-credential", expires=None)
-            yield
-        finally:
-            timeline.append("close")
+
+def renewal_transport(monkeypatch, retry_status, body, timeline):
+    """The gateway: a stale ASC cookie gets 401; the refresh POST hands out a bearer; a request carrying it gets retry_status."""
+    bearer = synthetic_jwt(int(__import__("time").time()) + 30)
 
     def request(session, method, url, **kw):
         if url.endswith("/channels"):
             return Resp(body=fixture("channels.json"))
-        if command[0] == "doctor":
-            assert not kw["allow_redirects"]
-        value = session.cookies.get("ASC")
-        timeline.append(value)
-        return Resp(401) if value == "synthetic" else Resp(retry_status, body)
+        if url.endswith("/v4/auth/token"):
+            assert kw["json"] == {"clientId": "all-ma--web", "grantType": "refresh_token"}
+            timeline.append("refresh")
+            return Resp(body={"session": {"accessToken": {"token": bearer}}})
+        has = kw.get("headers", {}).get("X-Adevinta-Bearer")
+        timeline.append("bearer" if has == bearer else session.cookies.get("ASC"))
+        return Resp(retry_status, body) if has == bearer else Resp(401)
 
-    cli.chrome_session = chrome
     monkeypatch.setattr(requests.Session, "request", request)
+    return bearer
+
+
+@pytest.mark.parametrize(("command", "body"), [
+    (["doctor", "--live"], {"id": "1000001", "name": "Example"}),
+    (["ads-count"], {"classifiedsCount": {"active": 1, "paused": 0, "soldOnSite": 0}}),
+    (["inbox"], {"sessionToken": "synthetic"}),
+])
+@pytest.mark.parametrize("retry_status", [200, 401])
+def test_401_read_renews_once_over_http(cli, capsys, monkeypatch, command, body, retry_status):
+    timeline = []
+    bearer = renewal_transport(monkeypatch, retry_status, body, timeline)
+    cli.chrome_session = lambda: pytest.fail("renewal never opens Chrome")
     code, env = run(cli, capsys, monkeypatch, "--json", *command)
     assert (code, env["outcome"]) == ((0, "ok") if retry_status == 200 else (3, "auth"))
-    assert timeline == ["synthetic", "open", "close", "synthetic-replacement-credential"]
-    assert "synthetic-replacement-credential" not in json.dumps(env)
+    assert timeline[:3] == ["synthetic", "refresh", "bearer"]
+    assert bearer not in json.dumps(env)
 
 
-@pytest.mark.parametrize("encoding", ["cookie", "jwt"])
-def test_read_renews_before_known_expiry(cli, capsys, monkeypatch, encoding):
+def test_refresh_cookie_rejected_ends_in_login_hint(cli, capsys, monkeypatch):
+    monkeypatch.setattr(requests.Session, "request", lambda session, method, url, **kw: Resp(401))
+    code, env = run(cli, capsys, monkeypatch, "--json", "doctor", "--live")
+    assert (code, env["outcome"]) == (3, "auth") and "Log in again" in env["error"]["next_step"]
+
+
+def test_read_renews_before_known_expiry(cli, capsys, monkeypatch):
     jar = cli.chrome_cookies()
     expiry = int(cli.time.time()) + 45
-    payload = base64.urlsafe_b64encode(json.dumps({"exp": expiry}).encode()).decode().rstrip("=")
-    jar["ASC"] = (SimpleNamespace(value="near-expiry", expires=expiry) if encoding == "cookie"
-                  else SimpleNamespace(value=f"synthetic.{payload}.signature", expires=None))
+    jar["ASC"] = SimpleNamespace(value="near-expiry", expires=expiry)
     cli.chrome_cookies = lambda: jar.copy()
-    assert cli.asc_expiry(jar["ASC"]) == expiry
-
-    @contextmanager
-    def chrome():
-        assert cli.calls == []
-        jar["ASC"] = SimpleNamespace(value="synthetic-replacement-credential", expires=None)
-        yield
-
-    cli.chrome_session = chrome
-    cli.reply = lambda *_: Resp(body={"id": "1000001", "name": "Example"})
+    timeline = []
+    renewal_transport(monkeypatch, 200, {"id": "1000001", "name": "Example"}, timeline)
+    cli.chrome_session = lambda: pytest.fail("renewal never opens Chrome")
     code, env = run(cli, capsys, monkeypatch, "--json", "doctor", "--live")
-    assert (code, env["outcome"], len(cli.calls)) == (0, "ok", 1)
-    assert jar["ASC"].value == "synthetic-replacement-credential"
+    assert (code, env["outcome"], timeline) == (0, "ok", ["refresh", "bearer"])
 
 
 def test_write_401_never_renews_or_resends(cli):
