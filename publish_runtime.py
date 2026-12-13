@@ -255,7 +255,7 @@ class BrowserSession:
         if not isinstance(value, dict):
             raise RuntimeFailure("Chrome returned an invalid response")
         ctype = (value.get("headers") or {}).get("content-type", "")
-        if value.get("status") in (403, 429) or "captcha" in ctype or ("html" in ctype and "captcha" in value.get("text", "")[:300].lower()):
+        if value.get("status") in (403, 429) or "captcha" in ctype or ("html" in ctype and re.search(r"<title[^>]*>[^<]*captcha", value.get("text", "")[:3000], re.I)):
             self.stopped = True
             raise RuntimeFailure(f"STOP: Milanuncios response HTTP {value.get('status')}", 5, value.get("status"), (value.get("headers") or {}).get("retry-after") or None)
         self._check_challenge()

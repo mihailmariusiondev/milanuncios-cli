@@ -170,6 +170,14 @@ def test_optional_pagination_keeps_search_data(cli, capsys, monkeypatch, variant
     assert "search: response drift at $.pagination" in env["warnings"]
 
 
+def test_the_word_captcha_in_a_normal_page_is_not_a_captcha(cli):
+    page = Resp(200, headers={"content-type": "text/html"})
+    page.text = "<html><head><link rel='stylesheet' href='/captcha.css'><title>Anuncios</title></head></html>"
+    assert not cli.captcha(page)
+    page.text = "<html><head><title>Captcha</title></head></html>"
+    assert cli.captcha(page)
+
+
 @pytest.mark.parametrize(("status", "challenge"), [(403, False), (429, False), (200, True)])
 def test_stop_tells_agent_to_wait_and_blocks_the_next_read(cli, capsys, monkeypatch, status, challenge):
     response = Resp(status, headers={"Retry-After": "120"})
