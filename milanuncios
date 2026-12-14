@@ -40,10 +40,10 @@ VERSION = "2.2.0"
 SCHEMA = 2  # family envelope; 1 had error.code = the exit code (a number) and no data/error keys on some envelopes
 PROFILE = os.path.expanduser(setting("MILANUNCIOS_CHROME_PROFILE", "~/.config/google-chrome"))  # Chrome user-data dir holding the logged-in session
 def chrome_major():
-    """Major version of the owner Chrome, from the `Last Version` file of its user-data dir (0 when unreadable)."""
+    """Major version of the owner Chrome, from the `Last Version` file of its user-data dir (158, the old fixed User-Agent's, when unreadable)."""
     try:
         with open(os.path.join(PROFILE, "Last Version")) as f: return int(f.read().split(".")[0])
-    except (OSError, ValueError): return 0
+    except (OSError, ValueError): return 158
 
 
 # The bot-check token (reese84) is minted for the User-Agent of the browser that earned it: use that Chrome's own.
@@ -231,8 +231,8 @@ def chrome_cookies():
     """One-time bootstrap source: the Milanuncios cookies of a logged-in Chrome profile (they carry the Imperva bot token `reese84` the password login needs)."""
     from yt_dlp.cookies import extract_cookies_from_browser
     try:
-        jar = extract_cookies_from_browser("chrome", PROFILE)
-    except FileNotFoundError:
+        jar = extract_cookies_from_browser("chrome", os.path.join(PROFILE, "Default"))  # not the user-data dir: yt-dlp would take the newest Cookies of any profile
+    except Exception:  # no such profile or an unreadable or undecryptable store: no cookies, the caller carries on (a 403 must still reach halt())
         return {}
     return {c.name: c for c in jar if c.domain.lstrip(".") in ("milanuncios.com", "www.milanuncios.com")}
 
@@ -241,6 +241,9 @@ def recopy(s, names):
     """The jar's `names` cookies are stale or refused: take the owner Chrome profile's files' copy (no browser started). True only when the profile holds a different one (the same cannot help)."""
     fresh = chrome_cookies()
     ck = stored_cookies(save=False)
+    if "ma_uid" in names and "ma_uid" in fresh and "ma_uid" in ck and fresh["ma_uid"].value != ck["ma_uid"].value:  # another account is signed in to that Chrome: never swap it into this jar
+        if ACCOUNT: raise CliError(f"the owner Chrome is signed in as another Milanuncios account than the jar of MILANUNCIOS_ACCOUNT={ACCOUNT}", 3, hint="sign in to that account in the owner Chrome, or set its credential variables so the CLI logs in with the password")
+        return False
     changed = [k for k in names if k in fresh and (k not in ck or ck[k].value != fresh[k].value)]
     if not changed: return False
     ck.update({k: fresh[k] for k in changed}); save_jar(ck); set_cookies(s, ck)

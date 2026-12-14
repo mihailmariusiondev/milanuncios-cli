@@ -10,7 +10,7 @@ import types
 import pytest
 import requests
 
-from test_cli import ROOT, SESSION, Resp, cli, fixture, run  # noqa: F401  (cli is a fixture)
+from test_cli import ROOT, SESSION, Resp, cli, fixture, load, run  # noqa: F401  (cli is a fixture)
 
 ADS = ["--json", "ads-count"]
 
@@ -108,3 +108,37 @@ def test_user_agent_is_the_owner_chromes_own(cli, tmp_path, monkeypatch):
     (tmp_path / "chrome").mkdir(); (tmp_path / "chrome/Last Version").write_text("188.0.1.2")
     monkeypatch.setattr(cli, "PROFILE", str(tmp_path / "chrome"))
     assert cli.chrome_major() == 188
+    monkeypatch.setattr(cli, "PROFILE", str(tmp_path / "no-chrome"))
+    assert cli.chrome_major() == 158  # no Last Version: the old fixed User-Agent, not Chrome/0.0.0.0
+
+
+def test_a_401_never_swaps_in_another_accounts_chrome_session(cli, capsys, monkeypatch):
+    cli.stored_cookies()  # seeds the jar with ma_uid 1000001
+    chrome_with(cli, ma_uid="2000002", ASC="other-account")
+    cli.reply = lambda *_: Resp(401)
+    code, env = run(cli, capsys, monkeypatch, *ADS)
+    assert code == 3 and json.load(open(cli.COOKIE_FILE))["ma_uid"]["value"] == "1000001" and [m for m, _ in cli.calls].count("GET") == 1
+
+
+def test_a_401_with_a_named_account_and_another_chrome_login_is_exit_3(cli, capsys, monkeypatch):
+    cli.stored_cookies()
+    monkeypatch.setattr(cli, "ACCOUNT", "AB")
+    chrome_with(cli, ma_uid="2000002", ASC="other-account")
+    cli.reply = lambda *_: Resp(401)
+    code, env = run(cli, capsys, monkeypatch, *ADS)
+    assert code == 3 and "another Milanuncios account" in env["error"]["message"] and json.load(open(cli.COOKIE_FILE))["ma_uid"]["value"] == "1000001"
+
+
+def test_a_401_with_the_same_chrome_account_still_copies_its_newer_session(cli, capsys, monkeypatch):
+    cli.stored_cookies()
+    chrome_with(cli, ASC="newer")
+    cli.reply = lambda method, url: Resp(401) if len(cli.calls) == 1 else Resp(body={"classifiedsCount": {"active": 1, "paused": 0, "soldOnSite": 0}})
+    code, env = run(cli, capsys, monkeypatch, *ADS)
+    assert code == 0 and json.load(open(cli.COOKIE_FILE))["ASC"]["value"] == "newer"
+
+
+def test_any_yt_dlp_error_means_no_chrome_cookies_so_a_403_still_halts(cli, monkeypatch):
+    module = types.ModuleType("yt_dlp.cookies")
+    module.extract_cookies_from_browser = lambda browser, path: 1 / 0
+    monkeypatch.setitem(__import__("sys").modules, "yt_dlp.cookies", module)
+    assert load([], logged_in=False).chrome_cookies() == {}
