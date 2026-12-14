@@ -3,11 +3,14 @@ Rows that already live elsewhere: no session (test_cli::test_auth_error_without_
 (test_tasks::test_stop_tells_agent_to_wait_and_blocks_the_next_read), network down (test_network_error_next_step_and_retry), required-field
 drift (test_required_fields_fail_at_their_path), 401 renewal (test_401_read_renews_once)."""
 import json
+import os
 import time
+import types
 
 import pytest
+import requests
 
-from test_cli import ROOT, Resp, cli, fixture, run  # noqa: F401  (cli is a fixture)
+from test_cli import ROOT, SESSION, Resp, cli, fixture, run  # noqa: F401  (cli is a fixture)
 
 ADS = ["--json", "ads-count"]
 
@@ -63,3 +66,45 @@ def test_write_that_may_have_landed_is_unverified_never_ok(cli, capsys, monkeypa
     code, env = run(cli, capsys, monkeypatch, "--json", "listing", "pause", "123", "--confirm")
     assert (code, env["ok"], env["outcome"], env["error"]["write_happened"]) == (4, False, "write_unverified", None)
     assert [method for method, _ in cli.calls].count("PUT") == 1  # sent once, never retried
+
+
+def chrome_with(cli, **cookies):
+    cli.chrome_cookies = lambda: {k: types.SimpleNamespace(value=v, expires=None) for k, v in {**SESSION, **cookies}.items()}
+
+
+def test_a_stale_bot_check_cookie_is_replaced_from_the_owner_chrome_and_the_read_repeats_once(cli, capsys, monkeypatch):
+    seen = []
+
+    def send(session, method, url, **kw):
+        seen.append(session.cookies.get("reese84"))
+        if session.cookies.get("reese84") != "newer":
+            return interruption()
+        return Resp(200, {"id": "1000001", "name": "Example"})
+    chrome_with(cli, reese84="stale")
+    cli.stored_cookies()  # the first copy seeds the jar with the stale token
+    chrome_with(cli, reese84="newer")
+    monkeypatch.setattr(requests.Session, "request", send)
+    code, env = run(cli, capsys, monkeypatch, "--json", "doctor", "--live")
+    assert seen == ["stale", "newer"] and not os.path.exists(os.path.join(cli.STATE, "halt"))
+
+
+def test_the_same_bot_check_cookie_in_the_owner_chrome_is_a_stop_with_a_cool_down(cli, capsys, monkeypatch):
+    chrome_with(cli, reese84="stale")
+    cli.stored_cookies()
+    seen = []
+    monkeypatch.setattr(requests.Session, "request", lambda session, method, url, **kw: (seen.append(url), interruption())[1])
+    code, env = run(cli, capsys, monkeypatch, "--json", "doctor", "--live")
+    assert code == 5 and len(seen) == 1 and os.path.exists(os.path.join(cli.STATE, "halt"))
+
+
+def interruption():
+    r = Resp(403)
+    r.headers["content-type"] = "text/html"
+    r.text = "<html><title>x</title><body>Pardon Our Interruption</body></html>"
+    return r
+
+
+def test_user_agent_is_the_owner_chromes_own(cli, tmp_path, monkeypatch):
+    (tmp_path / "chrome").mkdir(); (tmp_path / "chrome/Last Version").write_text("188.0.1.2")
+    monkeypatch.setattr(cli, "PROFILE", str(tmp_path / "chrome"))
+    assert cli.chrome_major() == 188

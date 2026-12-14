@@ -39,7 +39,15 @@ def setting(key, default=""):
 VERSION = "2.2.0"
 SCHEMA = 2  # family envelope; 1 had error.code = the exit code (a number) and no data/error keys on some envelopes
 PROFILE = os.path.expanduser(setting("MILANUNCIOS_CHROME_PROFILE", "~/.config/google-chrome"))  # Chrome user-data dir holding the logged-in session
-UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+def chrome_major():
+    """Major version of the owner Chrome, from the `Last Version` file of its user-data dir (0 when unreadable)."""
+    try:
+        with open(os.path.join(PROFILE, "Last Version")) as f: return int(f.read().split(".")[0])
+    except (OSError, ValueError): return 0
+
+
+# The bot-check token (reese84) is minted for the User-Agent of the browser that earned it: use that Chrome's own.
+UA = setting("MILANUNCIOS_USER_AGENT") or f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome_major()}.0.0.0 Safari/537.36"
 STREAM = "https://chat.stream-io-api.com"
 STREAM_KEY = "5b9z96hajbmh"  # public key in the web bundle (main.*.js STREAM_API_KEY, production)
 GWS = {k: f"https://{k}.gw.milanuncios.com" for k in ("classifieds", "contact", "personalisation", "products", "searchapi", "userprofiles", "payments", "trust", "shipping", "wallets", "stores", "promotions", "privacy", "authentication")}
@@ -229,6 +237,17 @@ def chrome_cookies():
     return {c.name: c for c in jar if c.domain.lstrip(".") in ("milanuncios.com", "www.milanuncios.com")}
 
 
+def recopy(s, names):
+    """The jar's `names` cookies are stale or refused: take the owner Chrome profile's files' copy (no browser started). True only when the profile holds a different one (the same cannot help)."""
+    fresh = chrome_cookies()
+    ck = stored_cookies(save=False)
+    changed = [k for k in names if k in fresh and (k not in ck or ck[k].value != fresh[k].value)]
+    if not changed: return False
+    ck.update({k: fresh[k] for k in changed}); save_jar(ck); set_cookies(s, ck)
+    if "ma_uid" in ck: s.uid = ck["ma_uid"].value
+    return True
+
+
 def unix(expires):
     """Chrome hands over microseconds since 1601; a session cookie has none (or -1)."""
     return (expires // 1_000_000 - 11644473600 if expires > 1e14 else expires) if expires and expires > 0 else None
@@ -352,7 +371,7 @@ def later(key):
     return f"<legacy-id-of:{urllib.parse.quote(str(key))}>"  # resolved by a read when executing; no spaces, so the URL stays one token
 RENEW_STEP = "Milanuncios rejected the session and its refresh cookie. Set the credential variables (`milanuncios doctor` lists their names) so the CLI logs in again, then rerun `doctor --live`"
 BROWSER_CMD = setting("MILANUNCIOS_BROWSER_CMD")  # optional command that starts that Chrome, shown in the login hint
-LOGIN_STEP = ("set the Milanuncios email and password variables (`milanuncios doctor` lists their names); the first run copies the bot-check cookie from a Chrome profile logged in at milanuncios.com (MILANUNCIOS_CHROME_PROFILE"
+LOGIN_STEP = ("set the Milanuncios email and password variables (`milanuncios doctor` lists their names) and open milanuncios.com once in the owner Chrome, logged in: the CLI copies the bot-check cookie from that profile's files (MILANUNCIOS_CHROME_PROFILE"
               + (f", start it with `{BROWSER_CMD}`" if BROWSER_CMD else "") + ")")
 
 
@@ -428,7 +447,8 @@ def imperva(r):
 def send(s, method, url, **kw):
     """Paced request. 403/429/captcha -> STOP (exit 5, never retried). Non-2xx -> CliError. Writes are only printed under --dry-run when `write=True`.
     Only GETs follow redirects: a 307/308 would replay a write's method and body outside this gate."""
-    write = kw.pop("write", False); raw = kw.pop("raw", False); redirects = kw.pop("redirects", method == "GET"); renewed = kw.pop("renewed", False)
+    write = kw.pop("write", False); raw = kw.pop("raw", False); redirects = kw.pop("redirects", method == "GET"); renewed = kw.pop("renewed", False); botchecked = kw.pop("botchecked", False)
+    again = False
     if write and DRY:  # the whole request: query kept, body untruncated, form fields and file names shown
         body = kw["json"] if "json" in kw else {**(kw.get("data") or {}), **{k: v[0] for k, v in (kw.get("files") or {}).items()}} or ""
         preview(f"{method} {url} " + json.dumps(redact(body), ensure_ascii=False)); return None
@@ -449,12 +469,18 @@ def send(s, method, url, **kw):
         if write and 200 <= r.status_code < 300: stage["landed"] = True
         elif write and 400 <= r.status_code < 500 and r.status_code != 408: stage["landed"] = False  # rejected: nothing changed
         if r.status_code in (403, 429) or captcha(r):
+            again = not write and not botchecked and imperva(r) and recopy(s, ("reese84",))  # a stale bot-check cookie: the owner Chrome's newer one, one repeat, no cool-down
+        if again: pass
+        elif r.status_code in (403, 429) or captcha(r):
             secs = halt(retry_after(r))
             raise CliError(f"STOP: {what} -> HTTP {r.status_code} ({'captcha page' if captcha(r) else 'Imperva interruption page: the bot-check cookie is missing or stale' if imperva(r) else 'blocked, captcha not verified'}); cool-down {int(secs)} s (Retry-After {r.headers.get('Retry-After') or 'absent, 1 h default'})", 5, r.status_code, "wait for the cool-down shown by `milanuncios doctor`, then try one read" + ("; for the interruption page delete the cookie jar (`doctor` shows its path) so the next run copies a fresh bot-check cookie from Chrome" if imperva(r) else ""))
+    if again: return send(s, method, url, raw=raw, redirects=redirects, renewed=renewed, botchecked=True, **kw)
     if r.status_code == 401:
         if renewable and not write and not renewed and s.renew_session and refresh_session(s):  # one renewal per read
             kw["headers"] = {**kw.get("headers", {}), "X-Adevinta-Bearer": s.hdr["X-Adevinta-Bearer"]}
-            return send(s, method, url, raw=raw, redirects=redirects, renewed=True, **kw)
+            return send(s, method, url, raw=raw, redirects=redirects, renewed=True, botchecked=botchecked, **kw)
+        if gateway and not write and not renewed and recopy(s, ("ma_refresh_token", "ASC", "ma_uid")):  # the jar's session is dead: the owner Chrome's newer one, once
+            return send(s, method, url, raw=raw, redirects=redirects, renewed=True, botchecked=botchecked, **kw)
         hint = RENEW_STEP if gateway and getattr(s, "uid", None) else LOGIN_STEP
         if host == urllib.parse.urlsplit(STREAM).hostname:
             hint = "run `milanuncios inbox` to acquire a fresh chat token; if that fails, run `milanuncios doctor --live`"

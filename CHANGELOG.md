@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A refused bot-check cookie (Imperva interruption page) or session is re-copied once from the owner Chrome profile's files, with one repeat of the read and no cool-down when the profile holds a newer one; the User-Agent is the owner Chrome's own (`MILANUNCIOS_USER_AGENT` overrides).
 - Log in over plain HTTP with the email and password (`POST /v4/auth/token`, grant `password`), keep the session in the CLI's own cookie jar and log in again when the refresh cookie dies. `listing create` and `listing options` no longer drive Chrome: the CDP transport (`publish_runtime.py`, `MILANUNCIOS_CDP_PORT`) is removed. The Chrome profile is read from disk once, only to import the Imperva bot-check cookie the login endpoint requires.
 - Add `listing create --location TEXT` for an account without ads.
 - Account reads renew in `--confirm` runs too.

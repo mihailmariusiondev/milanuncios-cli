@@ -2,4 +2,5 @@
 # Credentials never go here: MILANUNCIOS_EMAIL / MILANUNCIOS_PASSWORD come from the environment or the file MILANUNCIOS_ENV_FILE names.
 # The Chrome profile below is read from disk once, to import the bot-check cookie.
 MILANUNCIOS_CHROME_PROFILE="~/.config/google-chrome"
+# MILANUNCIOS_USER_AGENT=  # default: the owner Chrome's own, from its profile
 MILANUNCIOS_STATE="~/.local/state/milanuncios"

@@ -157,7 +157,8 @@ Settings are optional; the credentials are secrets and come only from the enviro
 | `MILANUNCIOS_EMAIL`, `MILANUNCIOS_PASSWORD` | none | the account's login (environment or `MILANUNCIOS_ENV_FILE`); with `MILANUNCIOS_ACCOUNT=NAME` they become `MILANUNCIOS_NAME_EMAIL` / `MILANUNCIOS_NAME_PASSWORD` and the account gets its own cookie jar |
 | `MILANUNCIOS_ENV_FILE` | unset | `KEY=VALUE` file read for the two credential variables when the environment lacks them |
 | `MILANUNCIOS_COOKIE_FILE` | `$XDG_DATA_HOME/milanuncios-cli/cookies[-name].json` | the CLI's own cookie jar (0600): refresh cookie, id and the bot-check cookie |
-| `MILANUNCIOS_CHROME_PROFILE` | `~/.config/google-chrome` | read from disk only when there is no cookie jar yet (one-time import of the bot-check cookie and session); no browser is started |
+| `MILANUNCIOS_CHROME_PROFILE` | `~/.config/google-chrome` | read from its files on disk (no browser is started) when there is no cookie jar yet, and again once when the bot-check cookie or the session is refused |
+| `MILANUNCIOS_USER_AGENT` | the owner Chrome's own (version from its profile) | User-Agent of every request; the bot-check cookie is tied to it |
 | `MILANUNCIOS_STATE` | `~/.local/state/milanuncios` | shared request clock, cool-down, last bundle seen, publish receipts |
 | `MILANUNCIOS_BROWSER_CMD` | unset | command that starts the Chrome you import from, only shown in the login hint |
 
@@ -215,7 +216,7 @@ Version 2.2.0. See the [changelog](CHANGELOG.md), [MIT licence](LICENSE) and [se
 
 ## Troubleshooting
 - Exit 3 `auth`: no session and no credentials, or the password was rejected (1 h cool-down, retrying could lock the account): set the two credential variables (`doctor` lists their names).
-- Exit 5 with "Imperva interruption page": the bot-check cookie is missing or stale; delete the cookie jar (`doctor` shows its path) and the `halt` file in the state dir, so the next run imports a fresh one from the Chrome profile's files.
+- Exit 5 with "Imperva interruption page": the bot-check cookie is stale and the owner Chrome profile holds no newer one (a newer one is copied by itself, with one repeat and no cool-down); open milanuncios.com once in the owner Chrome, wait out the cool-down, then try one read.
 - Exit 5 `halted`: Milanuncios answered 403, 429 or a captcha; wait for the cool-down (`doctor` shows it), then try ONE read.
 - Commands feel slow: requests are paced 15-20 s apart on purpose.
 - Exit 4 `drift`: inspect the reported field and run offline `milanuncios drift` to check the route inventory.
