@@ -1599,6 +1599,7 @@ def command_parsers(parser=p, prefix=""):
 
 LOCAL_COMMANDS = {"doctor", "selftest", "drift", "request", "inbox", "item", "deliveries", "listing options"}  # no fixed route of their own (raw GET escape hatch, task commands composing mapped routes), so absent from docs/inventory.tsv
 # Reads that need no login: only `search` and `profile` are proven anonymous (28/11/2026); the rest of the set is by service and may answer 401.
+WRITE_FNS = (ad_status, listing_renew, ad_edit, ad_create, ad_delete, photo_add, photo_delete, favorite_set, favorites_clear, search_save, reply, chat_state, profile_image)
 PUBLIC = {"search", "profile", "request", "drift"} | {n for n, (svc, path, _, _) in READS.items() if svc in ("searchapi", "trust", "monolith") and "{me}" not in path}
 NEXT_STEP = {1: "check the input; run the raw `request` command to inspect a response", 2: "fix the arguments: milanuncios COMMAND --help", 3: LOGIN_STEP,
              4: "retry once later if it was a read; a write is never retried", 5: "wait for the cool-down (doctor shows it), then ONE read; never loop"}
@@ -1641,7 +1642,8 @@ def main():
         if args.cmd == "ad-create":
             if not math.isfinite(args.price) or args.price < 0: raise CliError("price must be finite and nonnegative", 2)
             if DRY: return args.fn(None, args) or 0  # network-free preview: no cookie read
-        return args.fn(web_session(anon=args.cmd in PUBLIC, preview=DRY and not read), args) or 0
+        write = args.fn in WRITE_FNS or (args.fn is action and ACTIONS[args.cmd][3] != "live")  # only a write preview skips the login: `me`, `favorites`... are reads too
+        return args.fn(web_session(anon=args.cmd in PUBLIC, preview=DRY and write), args) or 0
     except CliError as e:
         return fail(e)
     except requests.RequestException as e:

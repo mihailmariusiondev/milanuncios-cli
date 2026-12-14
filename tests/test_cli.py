@@ -300,3 +300,11 @@ def test_write_preview_without_session_never_sends_the_password(cli, capsys, mon
     m = load(cli.calls, logged_in=False)
     run(m, capsys, monkeypatch, "--json", "listing", "delete", "1000009")
     assert not any(c[1].endswith("/v4/auth/token") for c in cli.calls)
+
+
+@pytest.mark.parametrize("command", ["favorites", "me", "listings", "inbox"])
+def test_a_read_without_a_session_logs_in_with_the_password(cli, capsys, monkeypatch, command):
+    monkeypatch.setenv("MILANUNCIOS_EMAIL", "user@example.test"); monkeypatch.setenv("MILANUNCIOS_PASSWORD", "synthetic")
+    m = load(cli.calls, logged_in=False); m.reply = cli.reply
+    run(m, capsys, monkeypatch, "--json", command)
+    assert any(c[1].endswith("/v4/auth/token") for c in cli.calls)  # was exit 3 "no Milanuncios session" without a request
