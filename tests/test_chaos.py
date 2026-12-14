@@ -142,3 +142,11 @@ def test_any_yt_dlp_error_means_no_chrome_cookies_so_a_403_still_halts(cli, monk
     module.extract_cookies_from_browser = lambda browser, path: 1 / 0
     monkeypatch.setitem(__import__("sys").modules, "yt_dlp.cookies", module)
     assert load([], logged_in=False).chrome_cookies() == {}
+
+
+def test_a_named_account_without_a_jar_never_takes_the_owner_chromes_session(cli, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "ACCOUNT", "TEST_A")  # the owner Chrome (fixture) is signed in as ma_uid 1000001
+    code, env = run(cli, capsys, monkeypatch, *ADS)
+    assert code == 3 and cli.calls == []
+    assert not os.path.exists(cli.COOKIE_FILE) or set(json.load(open(cli.COOKIE_FILE))) <= {"reese84"}  # never Chrome's login
+    assert cli.recopy(cli.web_session(anon=True), ["ma_uid", "ma_refresh_token"]) is False

@@ -241,6 +241,7 @@ def recopy(s, names):
     """The jar's `names` cookies are stale or refused: take the owner Chrome profile's files' copy (no browser started). True only when the profile holds a different one (the same cannot help)."""
     fresh = chrome_cookies()
     ck = stored_cookies(save=False)
+    if ACCOUNT and "ma_uid" not in ck and set(names) - {"reese84"}: return False  # a named account's jar never takes a login from the owner Chrome it does not already share; the bot-check cookie is no login
     if "ma_uid" in names and "ma_uid" in fresh and "ma_uid" in ck and fresh["ma_uid"].value != ck["ma_uid"].value:  # another account is signed in to that Chrome: never swap it into this jar
         if ACCOUNT: raise CliError(f"the owner Chrome is signed in as another Milanuncios account than the jar of MILANUNCIOS_ACCOUNT={ACCOUNT}", 3, hint="sign in to that account in the owner Chrome, or set its credential variables so the CLI logs in with the password")
         return False
@@ -266,7 +267,8 @@ def save_jar(ck):
 
 
 def stored_cookies(save=True):
-    """The CLI's own cookie jar (`COOKIE_FILE`). Without one, the Chrome profile's cookies are copied into it once; after that no browser is read."""
+    """The CLI's own cookie jar (`COOKIE_FILE`). Without one, the Chrome profile's cookies are copied into it once; after that no browser is read.
+    A named account (MILANUNCIOS_ACCOUNT) takes only Chrome's bot-check cookie: the owner Chrome holds the owner's login, so it logs in with its password."""
     try:
         with open(COOKIE_FILE) as f: raw = json.load(f)
         return {k: SimpleNamespace(value=v["value"], expires=v.get("expires")) for k, v in raw.items()}
@@ -274,7 +276,7 @@ def stored_cookies(save=True):
         pass
     except (ValueError, KeyError, TypeError, AttributeError):
         raise CliError("the cookie jar is unreadable", 3, hint=f"delete {COOKIE_FILE}; the next run starts again from Chrome or the password") from None
-    ck = chrome_cookies()
+    ck = {k: v for k, v in chrome_cookies().items() if k == "reese84" or not ACCOUNT}  # the password login needs Imperva's bot-check cookie
     if ck and save: save_jar(ck)
     return ck
 

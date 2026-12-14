@@ -154,7 +154,7 @@ Settings are optional; the credentials are secrets and come only from the enviro
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MILANUNCIOS_EMAIL`, `MILANUNCIOS_PASSWORD` | none | the account's login (environment or `MILANUNCIOS_ENV_FILE`); with `MILANUNCIOS_ACCOUNT=NAME` they become `MILANUNCIOS_NAME_EMAIL` / `MILANUNCIOS_NAME_PASSWORD` and the account gets its own cookie jar |
+| `MILANUNCIOS_EMAIL`, `MILANUNCIOS_PASSWORD` | none | the account's login (environment or `MILANUNCIOS_ENV_FILE`); with `MILANUNCIOS_ACCOUNT=NAME` they become `MILANUNCIOS_NAME_EMAIL` / `MILANUNCIOS_NAME_PASSWORD` and the account gets its own cookie jar, whose login never comes from the owner Chrome |
 | `MILANUNCIOS_ENV_FILE` | unset | `KEY=VALUE` file read for the two credential variables when the environment lacks them |
 | `MILANUNCIOS_COOKIE_FILE` | `$XDG_DATA_HOME/milanuncios-cli/cookies[-name].json` | the CLI's own cookie jar (0600): refresh cookie, id and the bot-check cookie |
 | `MILANUNCIOS_CHROME_PROFILE` | `~/.config/google-chrome` | read from its files on disk (no browser is started) when there is no cookie jar yet, and again once when the bot-check cookie or the session is refused |

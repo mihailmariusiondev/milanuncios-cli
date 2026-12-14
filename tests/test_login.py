@@ -104,3 +104,17 @@ def test_no_credentials_and_no_jar_is_exit_3(cli, capsys, monkeypatch):
     code, env = run(cli, capsys, monkeypatch, "--json", "ads-count")
     assert (code, env["outcome"], cli.calls) == (3, "auth", [])
     assert "email and password" in env["error"]["next_step"]
+
+
+def test_a_named_account_logs_in_with_its_password_and_only_chromes_bot_check_cookie(cli, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "ACCOUNT", "TEST_A")
+    cli.chrome_cookies = lambda: {k: SimpleNamespace(value=v, expires=None) for k, v in
+                                  {"reese84": "bot-check", "ma_uid": "1000001", "ma_refresh_token": "owner-refresh"}.items()}
+    monkeypatch.setenv("MILANUNCIOS_TEST_A_EMAIL", "someone@example.invalid")
+    monkeypatch.setenv("MILANUNCIOS_TEST_A_PASSWORD", "synthetic-password")
+    sent = []
+    transport(monkeypatch, Resp(), sent)
+    code, env = run(cli, capsys, monkeypatch, "--json", "doctor", "--live")
+    assert code == 0 and sent[0][1].endswith("/v4/auth/token") and sent[0][3] == {"reese84"}
+    jar = json.loads(open(cli.COOKIE_FILE).read())
+    assert jar["ma_uid"]["value"] == "1000009" and jar["ma_refresh_token"]["value"] == "refresh-synthetic"
