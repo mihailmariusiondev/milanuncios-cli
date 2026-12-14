@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["requests==2.34.2", "yt-dlp==2026.11.23", "websockets==17.4"]
+# dependencies = ["requests==2.34.2", "yt-dlp==2026.11.23"]
 # ///
 """Milanuncios client for agents: the web app's own gateways + Stream Chat (logged-in session, no browser). Paced like a person. Run `milanuncios COMMAND --help`; coverage table in COVERAGE.md."""
 import argparse, base64, fcntl, hashlib, io, json, math, mimetypes, os, random, re, shlex, subprocess, sys, time, urllib.parse, uuid

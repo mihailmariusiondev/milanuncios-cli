@@ -7,7 +7,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 keywords = ["milanuncios", "cli", "agents", "classifieds"]
 requires-python = ">=3.11"
-dependencies = ["requests==2.34.2", "yt-dlp==2026.11.23", "websockets==17.4"]
+dependencies = ["requests==2.34.2", "yt-dlp==2026.11.23"]
 
 [project.scripts]
 milanuncios = "milanuncios_cli.cli:main"

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --quiet --with requests --with yt-dlp --with websockets python
+#!/usr/bin/env -S uv run --quiet --with requests --with yt-dlp python
 """Offline proof of the CLI contract: envelope, flags after the command, doctor and write previews send nothing, 403/429 start a cool-down that refuses every later request, a rejected write is not 'happened'. No network."""
 import contextlib, json, os, runpy, subprocess, tempfile, time
 from pathlib import Path
