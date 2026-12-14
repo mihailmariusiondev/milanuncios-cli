@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Log in over plain HTTP with the email and password (`POST /v4/auth/token`, grant `password`), keep the session in the CLI's own cookie jar and log in again when the refresh cookie dies. `listing create` and `listing options` no longer drive Chrome: the CDP transport (`publish_runtime.py`, `MILANUNCIOS_CDP_PORT`) is removed. The Chrome profile is read from disk once, only to import the Imperva bot-check cookie the login endpoint requires.
+- Add `listing create --location TEXT` for an account without ads.
+- Account reads renew in `--confirm` runs too.
 - Generate the command inventory from CLI help and add an example configuration.
 - Use fictional ad and chat fixtures.
 

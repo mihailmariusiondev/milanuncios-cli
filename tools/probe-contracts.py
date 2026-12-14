@@ -3,7 +3,7 @@
 usage: tools/probe-contracts.py CLI_PATH > docs/contracts.tsv      columns: command, method, service, route ({} = any id)
        tools/probe-contracts.py CLI_PATH --secrets                 redaction test: every command (hand-written + actions), --dry-run or not, answered 200 or 500 with synthetic
                                                                    secrets in the response, the --param query and the --data body; exit 1 if any marker reaches stdout/stderr
-No network, no cookies: requests.Session.request (and the Chrome transport) is replaced, the session cookie is faked, state goes to a temp dir; every command runs
+No network, no cookies: requests.Session.request is replaced, the session cookie is faked, state goes to a temp dir; every command runs
 as a preview and with --confirm against the fake transport (previews are network-free, so the reads a write needs show up only when executing).
 This is what docs/inventory.tsv trusts instead of reading command names or route text out of the source."""
 import json, os, re, sys, types, tempfile, io, contextlib, argparse
@@ -75,18 +75,6 @@ m.pace = lambda **kwargs: contextlib.nullcontext()
 m.time = types.SimpleNamespace(sleep=lambda seconds: None, time=__import__("time").time)  # read-back waits
 if site == "ma":
     m.chrome_cookies = lambda: {"ma_uid": types.SimpleNamespace(value="OWNER", expires=None)}
-    # The Chrome path must remain offline too; never open a real tab or ask Telegram in a probe.
-    runtime = types.ModuleType("publish_runtime")
-    class RuntimeFailure(Exception):
-        code, http = 2, None
-    class BrowserSession(requests.Session):
-        browser = True
-        def __init__(self): super().__init__(); self.uid, self.hdr = "OWNER", {}
-        def __enter__(self): return self
-    runtime.BrowserSession, runtime.RuntimeFailure = BrowserSession, RuntimeFailure
-    def approval(*args): raise RuntimeFailure("offline probe: approval not granted")
-    runtime.approval = approval
-    sys.modules["publish_runtime"] = runtime
 else:  # wallapop: skip the cookie export / token mint, hand every command a session whose transport is the fake
     def fake_login():
         s = requests.Session(); s.headers["Authorization"] = "Bearer x"; return s

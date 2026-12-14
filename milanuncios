@@ -4,9 +4,10 @@
 # dependencies = ["requests==2.34.2", "yt-dlp==2026.11.23", "websockets==17.4"]
 # ///
 """Milanuncios client for agents: the web app's own gateways + Stream Chat (logged-in session, no browser). Paced like a person. Run `milanuncios COMMAND --help`; coverage table in COVERAGE.md."""
-import argparse, base64, fcntl, hashlib, io, json, math, mimetypes, os, random, re, subprocess, sys, time, urllib.parse, uuid
+import argparse, base64, fcntl, hashlib, io, json, math, mimetypes, os, random, re, shlex, subprocess, sys, time, urllib.parse, uuid
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 import requests
@@ -50,7 +51,9 @@ PREVIEWS = []  # write requests a preview printed, reported by done()
 STATE = os.path.expanduser(setting("MILANUNCIOS_STATE", "~/.local/state/milanuncios"))  # shared clock + cool-down across processes
 DRIFT_WARNINGS = []
 ACTIVE_COMMAND = None
-CDP_PORT = setting("MILANUNCIOS_CDP_PORT", "9222")
+ACCOUNT = setting("MILANUNCIOS_ACCOUNT").upper()  # optional: the account's variables become MILANUNCIOS_<ACCOUNT>_EMAIL / _PASSWORD and it gets its own cookie jar
+COOKIE_FILE = os.path.expanduser(setting("MILANUNCIOS_COOKIE_FILE", os.path.join(os.environ.get("XDG_DATA_HOME") or "~/.local/share", "milanuncios-cli", f"cookies{'-' + ACCOUNT.lower() if ACCOUNT else ''}.json")))
+ENV_FILE = os.path.expanduser(setting("MILANUNCIOS_ENV_FILE"))  # optional KEY=VALUE file holding the two credential variables; the environment wins
 
 
 EXITS = {0: "ok or offline preview", 1: "local failure (bad local input, unexpected response shape)", 2: "usage", 3: "authentication: not logged in or session expired",
@@ -85,7 +88,7 @@ def pace(*, from_end=False):
     with open(clock, "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)  # concurrent processes queue here
         if time.time() < (until := halt_until()):
-            raise CliError(f"halted: Milanuncios blocked us; cool-down for another {int(until - time.time())} s", 5, None, f"wait until {datetime.fromtimestamp(until):%Y-%m-%d %H:%M:%S}, then try ONE read; if blocked again open milanuncios.com in Chrome and solve it by hand")
+            raise CliError(f"halted: Milanuncios blocked us; cool-down for another {int(until - time.time())} s", 5, None, f"wait until {datetime.fromtimestamp(until):%Y-%m-%d %H:%M:%S}, then try ONE read; if blocked again, see `doctor` and README Troubleshooting")
         last = os.fstat(f.fileno()).st_mtime
         if last + (gap := random.uniform(15, 20)) > time.time(): time.sleep(last + gap - time.time())
         os.utime(clock)  # mtime = start of the latest request
@@ -217,6 +220,7 @@ def when(iso):
 # --- auth -----------------------------------------------------------------------------------------
 
 def chrome_cookies():
+    """One-time bootstrap source: the Milanuncios cookies of a logged-in Chrome profile (they carry the Imperva bot token `reese84` the password login needs)."""
     from yt_dlp.cookies import extract_cookies_from_browser
     try:
         jar = extract_cookies_from_browser("chrome", PROFILE)
@@ -225,10 +229,51 @@ def chrome_cookies():
     return {c.name: c for c in jar if c.domain.lstrip(".") in ("milanuncios.com", "www.milanuncios.com")}
 
 
+def unix(expires):
+    """Chrome hands over microseconds since 1601; a session cookie has none (or -1)."""
+    return (expires // 1_000_000 - 11644473600 if expires > 1e14 else expires) if expires and expires > 0 else None
+
+
+def save_jar(ck):
+    """Atomic, 0600: name -> {value, expires}."""
+    os.makedirs(os.path.dirname(COOKIE_FILE), mode=0o700, exist_ok=True)
+    tmp = COOKIE_FILE + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f: json.dump({k: {"value": c.value, "expires": unix(c.expires)} for k, c in ck.items()}, f)
+    os.replace(tmp, COOKIE_FILE)
+
+
+def stored_cookies(save=True):
+    """The CLI's own cookie jar (`COOKIE_FILE`). Without one, the Chrome profile's cookies are copied into it once; after that no browser is read."""
+    try:
+        with open(COOKIE_FILE) as f: raw = json.load(f)
+        return {k: SimpleNamespace(value=v["value"], expires=v.get("expires")) for k, v in raw.items()}
+    except FileNotFoundError:
+        pass
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise CliError("the cookie jar is unreadable", 3, hint=f"delete {COOKIE_FILE}; the next run starts again from Chrome or the password") from None
+    ck = chrome_cookies()
+    if ck and save: save_jar(ck)
+    return ck
+
+
+def credentials():
+    """(email, password): the environment, else the KEY=VALUE file MILANUNCIOS_ENV_FILE. Never argv, never the config file."""
+    names = [f"MILANUNCIOS_{ACCOUNT + '_' if ACCOUNT else ''}{k}" for k in ("EMAIL", "PASSWORD")]
+    found = {n: os.environ[n] for n in names if os.environ.get(n)}
+    if len(found) < 2 and ENV_FILE:
+        try:
+            for line in Path(ENV_FILE).read_text().splitlines():
+                key, _, value = line.partition("=")
+                if key.strip() in names and key.strip() not in found: found[key.strip()] = (shlex.split(value) or [""])[0]
+        except (OSError, ValueError): pass
+    return tuple(found.get(n) for n in names)
+
+
 def asc_expiry(cookie):
     if cookie is None:
         return None
-    expiry = cookie.expires or None
+    expiry = unix(cookie.expires) or None
     # JWT claims are only a scheduling hint. The gateway still authenticates the read.
     try:
         _, payload, _ = cookie.value.split(".")
@@ -243,43 +288,58 @@ def asc_expiry(cookie):
 def set_cookies(s, ck):
     s.cookies.clear()
     for k, cookie in ck.items():
-        s.cookies.set(k, cookie.value, domain=".milanuncios.com")
+        s.cookies.set(k, cookie.value, domain=".milanuncios.com", expires=unix(cookie.expires))  # a lapsed cookie is not sent
     s.asc = ck.get("ASC")
-    s.asc_expires = asc_expiry(s.asc)
+    s.asc_expires = asc_expiry(s.asc) if s.asc else 1  # no session cookie: take a bearer before the first request
 
 
-@contextmanager
-def chrome_session():
+def remember(s):
+    """Write the session's cookies back to the jar (the gateway sets ma_refresh_token and renews the others); the id comes from the login answer."""
+    ck = {c.name: c for c in s.cookies if c.domain.lstrip(".") in ("milanuncios.com", "www.milanuncios.com")}
+    ck["ma_uid"] = SimpleNamespace(value=s.uid, expires=None)
+    save_jar(ck)
+
+
+def use_bearer(s, token):
+    s.hdr["X-Adevinta-Bearer"] = token
+    s.bearer_exp = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=" * (-len(token.split(".")[1]) % 4)))["exp"]
+
+
+def login(s):
+    """The web app's own password login: POST /v4/auth/token (grant `password`). It needs the Imperva bot token `reese84` in the jar (a plain POST without it
+    answers an interruption page, exit 5). The refresh cookie it sets keeps the session; the credentials are read only here."""
+    email, password = credentials()
+    if not (email and password): raise CliError("no Milanuncios session", 3, hint=LOGIN_STEP)
+    s.renew_session, s.uid = False, None
+    s.hdr.pop("X-MA-User-Id", None)
     try:
-        from . import publish_runtime
-    except ImportError:
-        import publish_runtime
-    publish_runtime.CDP = f"http://127.0.0.1:{CDP_PORT}"
-    try:
-        with publish_runtime.BrowserSession() as browser:
-            yield browser
-    except publish_runtime.RuntimeFailure as error:
-        if error.code == 5:
-            halt(retry_after(argparse.Namespace(headers={"Retry-After": error.retry_after or ""})))
-        code = 4 if error.code == 1 and write_happened() is None else error.code
-        raise CliError(str(error), code, error.http) from None
+        answer = gw(s, "POST", "authentication", "/v4/auth/token", json={"loginIdentifier": email, "password": password, "clientId": "all-ma--web", "grantType": "password"})
+    except CliError as error:
+        if error.http == 401:  # a wrong password stops everything for an hour: retrying could lock the account
+            halt(3600)
+            raise CliError("Milanuncios rejected the email or password; cool-down 3600 s", 3, 401, "fix the credential variables (milanuncios doctor lists their names), then wait out the cool-down") from None
+        raise
+    s.uid = answer["userId"]; s.hdr["X-MA-User-Id"] = s.uid
+    use_bearer(s, answer["session"]["accessToken"]["token"])
+    s.renew_session = True
+    remember(s)
 
 
 def refresh_session(s):
-    """Renew like the web app, over HTTP and without a browser: the refresh cookie (the gateway does not rotate it, so Chrome's copy stays valid)
-    buys a JWT that lives about 30 s, sent as X-Adevinta-Bearer. One failed renewal ends the attempts."""
+    """Renew like the web app, over HTTP and without a browser: the refresh cookie (the gateway does not rotate it) buys a JWT that lives about 30 s, sent
+    as X-Adevinta-Bearer. If the gateway no longer accepts it, log in again with the password once (when configured). Any other failure ends the attempts."""
     s.renew_session = False  # also stops this request from renewing itself
     try:
-        token = gw(s, "POST", "authentication", "/v4/auth/token", json={"clientId": "all-ma--web", "grantType": "refresh_token"})["session"]["accessToken"]["token"]
-        _, payload, _ = token.split(".")
-        s.bearer_exp = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["exp"]
+        use_bearer(s, gw(s, "POST", "authentication", "/v4/auth/token", json={"clientId": "all-ma--web", "grantType": "refresh_token"})["session"]["accessToken"]["token"])
     except CliError as error:
         if error.code not in (3, 4):
             raise
+        if all(credentials()):
+            login(s)  # leaves renew_session on
+            return True
         return False
     except (KeyError, TypeError, ValueError):
         return False
-    s.hdr["X-Adevinta-Bearer"] = token
     s.renew_session = True
     return True
 
@@ -290,21 +350,24 @@ NO_UID = "<my-user-id>"
 def later(key):
     """Placeholder a network-free preview prints for a value only a read can supply; the read runs when executing."""
     return f"<legacy-id-of:{urllib.parse.quote(str(key))}>"  # resolved by a read when executing; no spaces, so the URL stays one token
-RENEW_STEP = "Milanuncios rejected the session and its refresh cookie. Log in again at milanuncios.com in the configured Chrome, then rerun `doctor --live`"
+RENEW_STEP = "Milanuncios rejected the session and its refresh cookie. Set the credential variables (`milanuncios doctor` lists their names) so the CLI logs in again, then rerun `doctor --live`"
 BROWSER_CMD = setting("MILANUNCIOS_BROWSER_CMD")  # optional command that starts that Chrome, shown in the login hint
-LOGIN_STEP = "log in to milanuncios.com in the Chrome profile at MILANUNCIOS_CHROME_PROFILE" + (f" (start it with `{BROWSER_CMD}`)" if BROWSER_CMD else "") + "; never with a password from the CLI"
+LOGIN_STEP = ("set the Milanuncios email and password variables (`milanuncios doctor` lists their names); the first run copies the bot-check cookie from a Chrome profile logged in at milanuncios.com (MILANUNCIOS_CHROME_PROFILE"
+              + (f", start it with `{BROWSER_CMD}`" if BROWSER_CMD else "") + ")")
 
 
 def web_session(anon=False):
-    """Cookie session + the headers the web app's gateway calls carry. anon=True: public reads (search, profiles, category data) work without a login."""
-    ck = chrome_cookies()
-    if "ma_uid" not in ck and not anon and not DRY: raise CliError("no Milanuncios session", 3, hint=LOGIN_STEP)  # a preview of a write that needs no read works offline with a placeholder id
+    """Cookie session + the headers the web app's gateway calls carry. anon=True: public reads (search, profiles, category data) work without a login.
+    No session in the jar: log in with the configured password (once; the jar keeps the session) or, without credentials, exit 3 on the first real request."""
+    ck = stored_cookies()
+    if "ma_uid" not in ck and not anon and not DRY and not all(credentials()): raise CliError("no Milanuncios session", 3, hint=LOGIN_STEP)  # a preview of a write that needs no read works offline with a placeholder id
     s = requests.Session(); s.headers["User-Agent"] = UA
     set_cookies(s, ck)
     s.uid = ck["ma_uid"].value if "ma_uid" in ck else (None if anon else NO_UID)
-    s.renew_session = DRY
+    s.renew_session = True
     s.hdr = {**({"X-MA-User-Id": s.uid} if s.uid else {}), "X-MA-Client": "WEB", "X-Adevinta-Channel": "web-desktop", "x-adevinta-skip-csrf": "true", "Accept": "application/json, application/hal+json",
              "Referer": "https://www.milanuncios.com/mis-anuncios/", "Origin": "https://www.milanuncios.com"}
+    if "ma_uid" not in ck and not anon and all(credentials()): login(s)
     return s
 
 
@@ -358,6 +421,10 @@ def validate_read(url, data):
 READ_SCHEMAS = json.loads((Path(__file__).resolve().parent / "docs" / "read-schemas.json").read_text())
 
 
+def imperva(r):
+    return "html" in r.headers.get("content-type", "") and "Pardon Our Interruption" in r.text[:3000]
+
+
 def send(s, method, url, **kw):
     """Paced request. 403/429/captcha -> STOP (exit 5, never retried). Non-2xx -> CliError. Writes are only printed under --dry-run when `write=True`.
     Only GETs follow redirects: a 307/308 would replay a write's method and body outside this gate."""
@@ -369,8 +436,7 @@ def send(s, method, url, **kw):
     what = f"{method} {url.split('?')[0]}"
     host = urllib.parse.urlsplit(url).hostname or ""
     gateway = host == "milanuncios.com" or host.endswith(".milanuncios.com")
-    renewable = (gateway and not write and getattr(s, "uid", None)
-                 and getattr(s, "renew_session", False))
+    renewable = gateway and getattr(s, "uid", None) and getattr(s, "renew_session", False)  # a write also takes a fresh bearer BEFORE it is sent (it lives ~30 s); a 401 after it is never renewed or replayed
     expires = getattr(s, "bearer_exp", None) or getattr(s, "asc_expires", None)  # the bearer lives ~30 s: renew before the paced request can outlast it
     if renewable and expires is not None and expires <= time.time() + (25 if hasattr(s, "bearer_exp") else 60) and refresh_session(s):
         kw["headers"] = {**kw.get("headers", {}), "X-Adevinta-Bearer": s.hdr["X-Adevinta-Bearer"]}
@@ -384,9 +450,9 @@ def send(s, method, url, **kw):
         elif write and 400 <= r.status_code < 500 and r.status_code != 408: stage["landed"] = False  # rejected: nothing changed
         if r.status_code in (403, 429) or captcha(r):
             secs = halt(retry_after(r))
-            raise CliError(f"STOP: {what} -> HTTP {r.status_code} ({'captcha page' if captcha(r) else 'blocked, captcha not verified'}); cool-down {int(secs)} s (Retry-After {r.headers.get('Retry-After') or 'absent, 1 h default'})", 5, r.status_code, "wait for the cool-down shown by `milanuncios doctor`, then try one read")
+            raise CliError(f"STOP: {what} -> HTTP {r.status_code} ({'captcha page' if captcha(r) else 'Imperva interruption page: the bot-check cookie is missing or stale' if imperva(r) else 'blocked, captcha not verified'}); cool-down {int(secs)} s (Retry-After {r.headers.get('Retry-After') or 'absent, 1 h default'})", 5, r.status_code, "wait for the cool-down shown by `milanuncios doctor`, then try one read" + ("; for the interruption page delete the cookie jar (`doctor` shows its path) so the next run copies a fresh bot-check cookie from Chrome" if imperva(r) else ""))
     if r.status_code == 401:
-        if renewable and not renewed and s.renew_session and refresh_session(s):  # one renewal per request
+        if renewable and not write and not renewed and s.renew_session and refresh_session(s):  # one renewal per read
             kw["headers"] = {**kw.get("headers", {}), "X-Adevinta-Bearer": s.hdr["X-Adevinta-Bearer"]}
             return send(s, method, url, raw=raw, redirects=redirects, renewed=True, **kw)
         hint = RENEW_STEP if gateway and getattr(s, "uid", None) else LOGIN_STEP
@@ -418,21 +484,23 @@ def stream_session(s):
 # --- doctor / account -----------------------------------------------------------------------------
 
 def doctor(args):
-    """Offline unless --live: reads local files only (cookie DB, state dir), never prints a value, never logs in. --live checks the private profile using the shared read renewal."""
+    """Offline unless --live: reads local files only (cookie jar or, before the first login, the Chrome cookie DB; state dir), never prints a value, never logs in. --live checks the private profile using the shared read renewal."""
     rep = {"version": VERSION, "gate": "every write previews offline unless --confirm ", "auth_source": "none",
-           "credential_names": ["ma_uid", "ASC", "ma_refresh_token", "MILANUNCIOS_CHROME_PROFILE", "MILANUNCIOS_CDP_PORT"], "exit_codes": EXITS, "config": {"file": CONFIG_FILE, "exists": os.path.isfile(CONFIG_FILE)}, "chrome_profile": PROFILE, "chrome_profile_exists": os.path.isdir(PROFILE),
-           "login": {"present": False, "uid_present": False, "asc_present": False, "asc_expires": None}, "paths": {"state_dir": STATE, "docs": str(Path(__file__).resolve().parent / "docs")},
+           "credential_names": [f"MILANUNCIOS_{ACCOUNT + '_' if ACCOUNT else ''}EMAIL", f"MILANUNCIOS_{ACCOUNT + '_' if ACCOUNT else ''}PASSWORD", "ma_uid", "ma_refresh_token", "reese84", "MILANUNCIOS_COOKIE_FILE", "MILANUNCIOS_ENV_FILE", "MILANUNCIOS_CHROME_PROFILE"], "exit_codes": EXITS, "config": {"file": CONFIG_FILE, "exists": os.path.isfile(CONFIG_FILE)}, "chrome_profile": PROFILE, "chrome_profile_exists": os.path.isdir(PROFILE),
+           "stored_login": {"file": COOKIE_FILE, "exists": os.path.isfile(COOKIE_FILE)}, "credentials_set": all(credentials()),
+           "login": {"present": False, "uid_present": False, "asc_present": False, "asc_expires": None, "refresh_present": False, "bot_check_present": False}, "paths": {"state_dir": STATE, "docs": str(Path(__file__).resolve().parent / "docs")},
            "pacing": "15-20 s between requests, shared clock", "halt": {"active": time.time() < halt_until(), "until": datetime.fromtimestamp(halt_until()).isoformat(timespec="seconds") if halt_until() else None},
            "live": None, "user": None, "missing_setup": []}
     try:
-        jar = chrome_cookies()
-        rep["auth_source"] = "chrome-session" if "ma_uid" in jar else "none"
+        jar = stored_cookies(save=False)
+        rep["auth_source"] = ("cookie-jar" if rep["stored_login"]["exists"] else "chrome-session") if "ma_uid" in jar else "none"
         expires = asc_expiry(jar.get("ASC"))
         rep["login"] = {"present": "ma_uid" in jar, "uid_present": "ma_uid" in jar, "asc_present": "ASC" in jar,
-                        "asc_expires": datetime.fromtimestamp(expires).isoformat(timespec="minutes") if expires else None}
-        if "ma_uid" not in jar: rep["missing_setup"].append(LOGIN_STEP)
+                        "asc_expires": datetime.fromtimestamp(expires).isoformat(timespec="minutes") if expires else None,
+                        "refresh_present": "ma_refresh_token" in jar, "bot_check_present": "reese84" in jar}
+        if "ma_uid" not in jar and not rep["credentials_set"]: rep["missing_setup"].append(LOGIN_STEP)
     except FileNotFoundError:
-        rep["missing_setup"].append(LOGIN_STEP)  # no Chrome cookie DB in that profile yet
+        if not rep["credentials_set"]: rep["missing_setup"].append(LOGIN_STEP)  # no Chrome cookie DB in that profile yet
     except Exception as e:
         rep["missing_setup"].append(f"cookie source unreadable ({type(e).__name__})")
     if rep["halt"]["active"]: rep["missing_setup"].append("cool-down active after a 403/429/captcha: wait, then try one read")
@@ -696,6 +764,14 @@ def create_category(s, value):
     return int(hits[0])
 
 
+def locate(s, text):
+    """Ad location from free text (the web form's own address search: autocomplete, then geocode the first hit)."""
+    hits = gw(s, "GET", "classifieds", "/v1/locations/autocomplete", params={"query": text})["suggestions"]
+    if not hits: raise CliError(f"no location found for {text!r}", 2)
+    g = gw(s, "GET", "classifieds", "/v1/locations/geocode", params={"placeId": hits[0]["placeId"]})
+    return {"locality": {"id": g["localityId"]}, "province": {"id": g["provinceId"]}}
+
+
 def create_fields(s, category, *, for_write=True):
     form = gw(s, "GET", "classifieds", f"/v2/form/pta/{category}?formVersion=14&isEdit=false")["form"]
     def walk(fields):
@@ -748,9 +824,8 @@ def ad_create(s, args):
         if not file.is_file(): raise CliError(f"photo not found: {file}", 2)
         photos.append((str(file), hashlib.sha256(file.read_bytes()).hexdigest()))
     if not photos or len(photos) > 9: raise CliError("supply between 1 and 9 --photo files", 2)
-    inputs = {k: getattr(args, k) for k in ("category", "title", "description", "price", "condition", "weight", "like", "draft_id")} | {"attr": kv(args.attr)}
-    binding = {"inputs": inputs, "photos": photos, "cli": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-               "runtime": hashlib.sha256(Path(__file__).resolve().with_name("publish_runtime.py").read_bytes()).hexdigest()}
+    inputs = {k: getattr(args, k) for k in ("category", "title", "description", "price", "condition", "weight", "like", "location", "draft_id")} | {"attr": kv(args.attr)}
+    binding = {"inputs": inputs, "photos": photos, "cli": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
     if DRY:
         category = int(args.category) if args.category.isdigit() else f"<category-id-of:{args.category}>"
@@ -759,7 +834,7 @@ def ad_create(s, args):
             preview(f"POST {GWS['classifieds']}/v3/ad-media/draft userId=<me> media={path} (photo {index})")
         body = {"adId": args.draft_id or "<draft-id>", "userId": "<me>", "category": category, "transactionType": "OFFER",
                 "title": args.title, "description": args.description, "price": args.price, "itemCondition": args.condition,
-                "packageWeight": args.weight, "sellerType": "PRIVATE", **kv(args.attr), "location": f"<location of {args.like!r} or my newest active ad, read when executing>",
+                "packageWeight": args.weight, "sellerType": "PRIVATE", **kv(args.attr), "location": f"<location of {args.location!r}, found when executing>" if args.location else f"<location of {args.like!r} or my newest active ad, read when executing>",
                 "images": {"images": [{"id": f"<media-{n}>", "sorting": n} for n in range(1, len(photos) + 1)]}}
         preview(f"POST {GWS['classifieds']}/api/v2/classifieds " + json.dumps(body, ensure_ascii=False))
         return out({"dry_run": True, "method": "POST", "url": GWS["classifieds"] + "/api/v2/classifieds", "body": body, "photos": len(photos), "requests": PREVIEWS,
@@ -771,9 +846,9 @@ def ad_create(s, args):
     rows = list(iter_ads(s))
     duplicates = [a for a in rows if (str(a.get("category")) == str(category) and a.get("title", "").casefold() == args.title.casefold()) or (args.draft_id and a["id"] == args.draft_id)]
     if duplicates: raise CliError(f"matching ad already exists: {duplicates[0]['id']} / {duplicates[0].get('legacyId')}; inspect it before creating another", 4)
-    like = own_ad(s, args.like, rows) if args.like else next((a for a in rows if a["status"] in ("ACTIVE", "PAUSED")), None)
-    if not like: raise CliError("no existing ad to copy the location from; supply --like", 2)
-    row = {"category": category, "title": args.title, "description": args.description, "price": args.price, "location": like["location"], "itemCondition": args.condition}
+    like = None if args.location else own_ad(s, args.like, rows) if args.like else next((a for a in rows if a["status"] in ("ACTIVE", "PAUSED")), None)
+    if not like and not args.location: raise CliError("no existing ad to copy the location from; supply --like or --location TEXT", 2)
+    row = {"category": category, "title": args.title, "description": args.description, "price": args.price, "location": locate(s, args.location) if args.location else like["location"], "itemCondition": args.condition}
     body = ad_body(s, args.draft_id or "<draft-id>", row, argparse.Namespace(title=None, description=None, price=None, condition=None, category=None, weight=args.weight))
     validate_create(body, fields, kv(args.attr))
     # --confirm publishes directly, no approval button: an ad is the user's own sale and reversible (pause/delete)
@@ -962,8 +1037,9 @@ def other(st, ch):
     return next((m["user"].get("name") or m["user_id"] for m in ch["members"] if m["user_id"] != st.uid), "?")
 
 
-def rows_of(st, ch):
-    return [{"id": m["id"], "at": when(m["created_at"]), "from": "me" if m["user"]["id"] == st.uid else (m["user"].get("name") or m["user"]["id"]), "text": m.get("text", "")} for m in ch["messages"] if m.get("type") == "regular"]
+def rows_of(st, ch, pending=False):
+    """Messages of a fetched channel; pending=True: the ones only their sender sees until the chat's moderation releases them."""
+    return [{"id": m["id"], "at": when(m["created_at"]), "from": "me" if m["user"]["id"] == st.uid else (m["user"].get("name") or m["user"]["id"]), "text": m.get("text", "")} for m in ([p["message"] for p in ch.get("pending_messages") or []] if pending else ch["messages"]) if m.get("type") == "regular"]
 
 
 def all_channels(st, hidden=False, page=50):
@@ -1046,9 +1122,12 @@ def reply(s, args):
     if len(text) > limit: raise CliError(f"text is {len(text)} chars, the chat allows {limit}", 2)
     mid = f"{st.uid}-{uuid.uuid4()}"
     send(st, "POST", f"{STREAM}/channels/messaging/{cid}/message", json={"message": {"id": mid, "text": text}}, write=True)
-    seen = next((r for r in rows_of(st, fetch(st, cid, 10)) if r["id"] == mid), None)  # read the chat back
-    if not seen: raise CliError(f"sent {mid} but NOT found when reading the chat back: check `milanuncios chat {cid}` before retrying", 4)
-    out({"id": mid, "at": seen["at"]}, [f"sent, verified in chat: {mid} at {seen['at']}"])
+    back = fetch(st, cid, 10)  # read the chat back
+    seen = next((r for r in rows_of(st, back) if r["id"] == mid), None)
+    held = seen is None and next((r for r in rows_of(st, back, pending=True) if r["id"] == mid), None)
+    if not (seen or held): raise CliError(f"sent {mid} but NOT found when reading the chat back: check `milanuncios chat {cid}` before retrying", 4)
+    seen = seen or held
+    out({"id": mid, "at": seen["at"], "pending_moderation": bool(held)}, [f"sent, verified in chat: {mid} at {seen['at']}" + (" (held by the chat's moderation: only you see it until it is released)" if held else "")])
 
 
 def chat_state(s, args):
@@ -1126,7 +1205,7 @@ GATED = {
     "email-verify-request": ("POST", "userprofiles", "/api/v1/users/{me}/email-verification-requests", "e-mail me a verification link", lambda s, a: {"origin": a.origin}, []),
     "email-verify": ("PUT", "userprofiles", "/api/v1/users/{me}/email-verifications", "confirm my e-mail with the token from the link (JSON body via --data-stdin)", None, []),
     "password-reset": ("POST", "authentication", "/v1/users/remember-password-requests", "request a password-reset e-mail (body via --data)", None, []),
-    "logout": ("POST", "authentication", "/v2/auth/logout", "end the web session (would log the Chrome profile out)", lambda s, a: {}, []),
+    "logout": ("POST", "authentication", "/v2/auth/logout", "end the web session (the stored refresh cookie stops working)", lambda s, a: {}, []),
     "account-delete": ("POST", "monolith", "/users/delete-account", "DELETE THE ACCOUNT (body via --data)", None, []),
     "ad-prefill": ("POST", "classifieds", "/v1/ad-prefill-suggestions", "suggestions to prefill an ad (body via --data)", None, []),
     "car-classifier": ("POST", "classifieds", "/api/v1/classified-quality-improver/car-classifier", "classify a car ad (body via --data)", None, []),
@@ -1309,7 +1388,7 @@ def paged(q, limit=30):
     return q
 
 
-add("doctor", doctor, "offline check of the Chrome login cookies, state paths and any cool-down; --live checks the private profile").add_argument("--live", action="store_true", help="also read my private profile once (network)")
+add("doctor", doctor, "offline check of the login (cookie jar, credential names), state paths and any cool-down; --live checks the private profile").add_argument("--live", action="store_true", help="also read my private profile once (network)")
 add("selftest", selftest, "check the CLI offline; --live runs the paced read tasks", listed=False).add_argument("--live", action="store_true", help="run the read tasks against Milanuncios")
 q = add("drift", drift, "offline reference check; --live: web bundle vs the last seen, and a public search's key shape vs docs/drift-shape.json (2 paced anonymous GETs)"); q.add_argument("--live", action="store_true", help="compare with the live site"); q.add_argument("--record", action="store_true", help="with --live: rewrite the reference shape (after a deliberate update)")
 add("me", me, "my profile, ad counts and balance")
@@ -1335,11 +1414,11 @@ edit_args(add("ad-edit", ad_edit, "edit one of my ads (unspecified fields keep t
 
 def create_args(q):
     q.add_argument("--category", required=True); q.add_argument("--title", required=True); q.add_argument("--description", required=True)
-    q.add_argument("--price", type=float, required=True); q.add_argument("--condition", required=True); q.add_argument("--weight", default="NONE", choices=["NONE"], help="hand delivery; shipping requires a separate verified flow"); q.add_argument("--like", help="ad whose location to copy (default: my newest)")
+    q.add_argument("--price", type=float, required=True); q.add_argument("--condition", required=True); q.add_argument("--weight", default="NONE", choices=["NONE"], help="hand delivery; shipping requires a separate verified flow"); q.add_argument("--like", help="ad whose location to copy (default: my newest)"); q.add_argument("--location", help="address or town to search instead (needed for an account without ads)")
     q.add_argument("--draft-id", help="resume only an unpublished draft from a failed attempt; no new draft is created"); q.add_argument("--photo", action="append", default=[], required=True, help="photo path (repeat 1-9 times)"); q.add_argument("--attr", action="append", default=[], metavar="KEY=VALUE"); q.add_argument("--approval-digest", help="content_sha256 of the approved preview; required with --confirm")
 
 
-create_args(add("ad-create", ad_create, "PUBLISH one ad (logged-in Chrome over CDP; previews unless --confirm; approve that exact content first)", listed=False))
+create_args(add("ad-create", ad_create, "PUBLISH one ad (previews unless --confirm; approve that exact content first)", listed=False))
 add("favorites", favorites, "my favourite ads")
 for c, h in (("favorite", "add an ad to favourites"), ("unfavorite", "remove an ad from favourites")):
     add(c, favorite_set, h).add_argument("id")
@@ -1451,8 +1530,8 @@ for _v, _c, _h in (("pause", "pause", "hide the ad"), ("resume", "activate", "ac
 q = add("delete", ad_delete, "delete the ad for good (irreversible; write: previews unless --confirm)", parent=lsub); q.add_argument("id", help=_ID); q.add_argument("--reason", choices=DELETE_REASONS, default="OTHER")
 q = add("photo-add", photo_add, "upload photos to the ad (write: previews unless --confirm)", parent=lsub); q.add_argument("id", help=_ID); q.add_argument("files", nargs="+")
 q = add("photo-delete", photo_delete, "remove one photo by position or id (write: previews unless --confirm)", parent=lsub); q.add_argument("id", help=_ID); q.add_argument("photo")
-add("options", create_options, "current fields and allowed values of a category, before `listing create` (logged-in Chrome over CDP)", parent=lsub, cmd="create-options").add_argument("--category", required=True)
-create_args(add("create", ad_create, "PUBLISH one ad (logged-in Chrome over CDP; previews unless --confirm with --approval-digest of the approved preview)", parent=lsub, cmd="ad-create"))
+add("options", create_options, "current fields and allowed values of a category, before `listing create` ", parent=lsub, cmd="create-options").add_argument("--category", required=True)
+create_args(add("create", ad_create, "PUBLISH one ad (previews unless --confirm with --approval-digest of the approved preview)", parent=lsub, cmd="ad-create"))
 
 TASK_GROUPS = (
     ("Start", (("doctor [--live]", "check setup offline or verify the session against the server (--live: one paced read, retry on renewal)"), ("me", "my profile, ad counts and balance"))),
@@ -1475,7 +1554,7 @@ TASK_GROUPS = (
     ("Shipping", (("deliveries [--buyer]", "my Milanuncios Express shipments as seller; --buyer: the ones I am receiving"),)),
     ("Maintenance", (("selftest [--live]", "run CLI checks offline or against live read tasks"), ("drift [--live]", "has the site changed since the saved reference"),)),
 )
-p.description = "Milanuncios for agents and scripts: the web app's own gateways and chat with your logged-in Chrome session, paced like a person (15-20 s per request).\n" + "".join(
+p.description = "Milanuncios for agents and scripts: the web app's own gateways and chat, logged in with your email and password over plain HTTP, paced like a person (15-20 s per request).\n" + "".join(
     f"\n{g}:\n" + "".join(f"  {u}\n      {h}\n" for u, h in rows) for g, rows in TASK_GROUPS) + (
     "\nWrites (reply, contact, listing edit/renew/pause/resume/reserve/delete/create, favorite...) only preview: add --confirm to execute.\n"
     f"Advanced endpoint help ({len(HELP)} commands): `milanuncios api --help`; run one as `milanuncios api NAME` (or plain `milanuncios NAME`). Arguments: `milanuncios COMMAND --help`.")
@@ -1489,7 +1568,7 @@ def command_parsers(parser=p, prefix=""):
     return {prefix.strip(): parser}
 
 
-LOCAL_COMMANDS = {"doctor", "selftest", "drift", "request", "inbox", "item", "deliveries", "listing options"}  # no fixed route of their own (raw GET escape hatch, form read through Chrome, task commands composing mapped routes), so absent from docs/inventory.tsv
+LOCAL_COMMANDS = {"doctor", "selftest", "drift", "request", "inbox", "item", "deliveries", "listing options"}  # no fixed route of their own (raw GET escape hatch, task commands composing mapped routes), so absent from docs/inventory.tsv
 # Reads that need no login: only `search` and `profile` are proven anonymous (28/11/2026); the rest of the set is by service and may answer 401.
 PUBLIC = {"search", "profile", "request", "drift"} | {n for n, (svc, path, _, _) in READS.items() if svc in ("searchapi", "trust", "monolith") and "{me}" not in path}
 NEXT_STEP = {1: "check the input; run the raw `request` command to inspect a response", 2: "fix the arguments: milanuncios COMMAND --help", 3: LOGIN_STEP,
@@ -1497,7 +1576,7 @@ NEXT_STEP = {1: "check the input; run the raw `request` command to inspect a res
 
 
 def fail(e):
-    if e.code == 5 and time.time() >= halt_until(): halt(3600)  # a STOP raised by the Chrome transport without a Retry-After has no cool-down yet
+    if e.code == 5 and time.time() >= halt_until(): halt(3600)  # a STOP raised without a stored cool-down gets one
     wrote = write_happened()
     if JSON:
         code = "write_unverified" if e.code == 4 and wrote is None else e.outcome or SLUG.get(e.code, "error")
@@ -1525,25 +1604,14 @@ def main():
         ACTIVE_COMMAND = args.task_name
         read = args.fn in (table_read, search) or (args.fn is action and ACTIONS[args.cmd][3] == "live")
         if not read and (opt := argv_secret(args)):  # process arguments are visible to every local user and land in shell history
-            raise CliError(f"{opt} carries a secret-looking key or value; refused", 2, hint="pass the JSON body with --data-stdin (auth comes from the Chrome session; never a password from the CLI)")
+            raise CliError(f"{opt} carries a secret-looking key or value; refused", 2, hint="pass the JSON body with --data-stdin (auth comes from the cookie jar and the credential variables, never from argv)")
         if getattr(args, "data_stdin", False): args.data = sys.stdin.read()
         if args.cmd == "doctor": return doctor(args) or 0
         if args.cmd == "selftest": return selftest(args)
         if args.cmd == "drift" and not args.live: return drift(None, args) or 0  # offline: no cookie read
-        if args.cmd in ("ad-create", "create-options"):
-            if args.cmd == "ad-create" and (not math.isfinite(args.price) or args.price < 0): raise CliError("price must be finite and nonnegative", 2)
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            if args.cmd == "ad-create" and DRY: return args.fn(None, args) or 0  # network-free preview: no Chrome tab, no cookie read
-            ck = chrome_cookies()
-            if "ma_uid" not in ck:
-                raise CliError("no Milanuncios session", 3, hint=LOGIN_STEP)
-            with ExitStack() as stack:
-                with pace(from_end=True):
-                    browser = stack.enter_context(chrome_session())
-                browser.renew_session = False  # this session is Chrome's own tab: its page renews the cookies itself
-                browser.asc = ck.get("ASC")
-                browser.asc_expires = asc_expiry(browser.asc)
-                return args.fn(browser, args) or 0
+        if args.cmd == "ad-create":
+            if not math.isfinite(args.price) or args.price < 0: raise CliError("price must be finite and nonnegative", 2)
+            if DRY: return args.fn(None, args) or 0  # network-free preview: no cookie read
         return args.fn(web_session(anon=args.cmd in PUBLIC), args) or 0
     except CliError as e:
         return fail(e)

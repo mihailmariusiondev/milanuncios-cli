@@ -11,10 +11,10 @@ Skill: `skill/SKILL.md`
 | Command inventory | `uv run --locked python scripts/command-inventory.py` (CI runs it with `--check`) |
 
 ## Runtime
-- Python 3.11+, uv. Account commands need a Chrome profile holding the Milanuncios login.
+- Python 3.11+, uv. Account commands log in over plain HTTP with `MILANUNCIOS_EMAIL`/`MILANUNCIOS_PASSWORD` (environment or `MILANUNCIOS_ENV_FILE`; `MILANUNCIOS_ACCOUNT=NAME` selects `MILANUNCIOS_NAME_*`); no browser is ever started.
 
 ## Gotchas
-- `milanuncios` is one executable file at the repo root; `publish_runtime.py` is its Chrome transport.
+- `milanuncios` is one executable file at the repo root. The login endpoint needs Imperva's `reese84` cookie, which only a browser can mint: the first run copies it (and the session) from a Chrome profile's files on disk into the CLI's cookie jar; nothing else uses a browser.
 - Config is optional `KEY=VALUE` lines in `$XDG_CONFIG_HOME/milanuncios-cli/config` (template: `config.example`); the environment wins. Keys: `MILANUNCIOS_CHROME_PROFILE`, `MILANUNCIOS_CDP_PORT`, `MILANUNCIOS_STATE`, `MILANUNCIOS_BROWSER_CMD`.
 - `MILANUNCIOS_STATE` holds the shared request clock and the cool-down file: one command at a time, never loop a live command.
 - `--live` commands (`doctor --live`, `drift --live`) hit the real site: run by hand only. Tests are offline (sockets disabled, fictional fixtures).

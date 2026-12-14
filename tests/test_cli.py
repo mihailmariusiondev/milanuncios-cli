@@ -104,7 +104,7 @@ def test_no_command_writes_without_confirm(cli, capsys, monkeypatch):
     """Every command the parser knows, run without --confirm: only GET reads (and READ_POSTS) reach the transport."""
     cli.reply = lambda method, url: Resp(200, {"sessionToken": "synthetic"} if url.endswith("/session-token") else {"ads": []} if "/listing?" in url else {})
     bad = []
-    for name in sorted(set(cli.command_parsers()) - {"drift", "ad-create", "listing create", "listing options"}):  # drift --live is not passed; the two Chrome commands are below
+    for name in sorted(set(cli.command_parsers()) - {"drift", "ad-create", "listing create", "listing options"}):  # drift --live is not passed; the create commands are below
         before = len(cli.calls)
         if name == "email-verify":
             monkeypatch.setattr(sys, "stdin", io.StringIO('{"token": "synthetic"}'))
@@ -226,23 +226,21 @@ def test_config_example_uses_generic_paths(tmp_path, monkeypatch):
     folder.mkdir()
     (folder / "config").write_text((ROOT / "config.example").read_text())
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    for name in ("MILANUNCIOS_STATE", "MILANUNCIOS_CHROME_PROFILE", "MILANUNCIOS_CDP_PORT"):
+    for name in ("MILANUNCIOS_STATE", "MILANUNCIOS_CHROME_PROFILE"):
         monkeypatch.delenv(name, raising=False)
     m = load([])
-    assert (m.PROFILE, m.CDP_PORT, m.STATE) == (
-        os.path.expanduser("~/.config/google-chrome"), "9222", os.path.expanduser("~/.local/state/milanuncios")
-    )
+    assert (m.PROFILE, m.STATE) == (os.path.expanduser("~/.config/google-chrome"), os.path.expanduser("~/.local/state/milanuncios"))
 
 
 def test_settings_env_then_config_file_then_default(tmp_path, monkeypatch):
     (tmp_path / "milanuncios-cli").mkdir()
-    (tmp_path / "milanuncios-cli/config").write_text('# comment\nMILANUNCIOS_CHROME_PROFILE="/p/from-file"\nMILANUNCIOS_CDP_PORT=9333\n')
+    (tmp_path / "milanuncios-cli/config").write_text('# comment\nMILANUNCIOS_CHROME_PROFILE="/p/from-file"\nMILANUNCIOS_ACCOUNT=ab\n')
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    for name in ("MILANUNCIOS_CHROME_PROFILE", "MILANUNCIOS_BROWSER_CMD", "MILANUNCIOS_CDP_PORT"):
+    for name in ("MILANUNCIOS_CHROME_PROFILE", "MILANUNCIOS_BROWSER_CMD"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("MILANUNCIOS_CDP_PORT", "9444")
+    monkeypatch.setenv("MILANUNCIOS_BROWSER_CMD", "chrome-ensure me")
     m = load([])
-    assert (m.PROFILE, m.CDP_PORT, m.BROWSER_CMD) == ("/p/from-file", "9444", "")
+    assert (m.PROFILE, m.ACCOUNT, m.BROWSER_CMD) == ("/p/from-file", "AB", "chrome-ensure me")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "none"))
     assert load([]).PROFILE.endswith("/.config/google-chrome")
 
@@ -295,23 +293,3 @@ def test_removed_commands_have_no_parser(cli):
     with (ROOT / "docs" / "retired-commands.tsv").open(encoding="utf-8") as f:
         removed = {r["name"] for r in csv.DictReader(f, delimiter="\t")}
     assert removed and removed.isdisjoint(cli.command_parsers()) and removed.isdisjoint(cli.HELP)
-
-
-@pytest.mark.parametrize("method,allow_redirects,expected", [
-    ("GET", True, True), ("GET", False, False), ("POST", True, False),
-])
-def test_chrome_transport_respects_redirect_policy(monkeypatch, method, allow_redirects, expected):
-    monkeypatch.syspath_prepend(str(ROOT))
-    from publish_runtime import BrowserSession
-
-    browser = BrowserSession()
-    monkeypatch.setattr(browser, "_check_challenge", lambda: None)
-
-    def evaluate(expression, **_):
-        payload = json.loads(expression.rsplit("})(", 1)[1][:-1])
-        assert payload["follow_redirects"] is expected
-        return {"status": 200, "text": "{}", "headers": {}}
-
-    monkeypatch.setattr(browser, "evaluate", evaluate)
-    assert browser.request(method, "https://classifieds.gw.milanuncios.com/example",
-                           allow_redirects=allow_redirects).status_code == 200

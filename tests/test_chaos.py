@@ -13,8 +13,7 @@ ADS = ["--json", "ads-count"]
 
 
 def test_401_that_cannot_be_renewed_ends_in_auth_not_ok(cli, capsys, monkeypatch):
-    # Nothing is patched: the renewal (Chrome tab or refresh-token call, whichever the CLI uses) is refused like a closed Chrome or a dead refresh cookie.
-    monkeypatch.syspath_prepend(str(ROOT))  # the script is exec'd outside its package: find publish_runtime
+    # Nothing is patched: the refresh-token call is refused like a dead refresh cookie.
     cli.reply = lambda *_: Resp(401)
     code, env = run(cli, capsys, monkeypatch, *ADS)
     assert (code, env["ok"], env["outcome"], env["error"]["write_happened"]) == (3, False, "auth", False)

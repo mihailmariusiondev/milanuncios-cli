@@ -16,12 +16,12 @@ Use the installed `milanuncios` command. `milanuncios --help` lists the task com
 
 ## Start with doctor
 
-`milanuncios --json doctor` is offline. It reports whether the Chrome profile holds the Milanuncios login cookies, the state paths and any cool-down. If `data.halt.active` is true, stop: Milanuncios blocked us (403/429/captcha) and every command refuses until `data.halt.until`. If `data.next_step` asks for a login, ask the user to log in to milanuncios.com in the Chrome profile `MILANUNCIOS_CHROME_PROFILE` points to; never log in with a password and never click through pages in that Chrome. `doctor --live` checks the private profile without following redirects. Like other account reads, it renews the session over HTTP (refresh cookie, no browser) and retries once after HTTP 401. When recovery fails, follow `data.next_step` or `error.next_step`.
+`milanuncios --json doctor` is offline. It reports whether the credentials are set, whether the cookie jar holds the login, the state paths and any cool-down. If `data.halt.active` is true, stop: Milanuncios blocked us (403/429/captcha) and every command refuses until `data.halt.until`. If `data.next_step` asks for a login, set `MILANUNCIOS_EMAIL` and `MILANUNCIOS_PASSWORD` (or the `MILANUNCIOS_<ACCOUNT>_` pair) in the environment; the CLI logs in over HTTP by itself and never needs a browser. `doctor --live` checks the private profile without following redirects. Like other account reads, it renews the session over HTTP (refresh cookie, no browser) and retries once after HTTP 401. When recovery fails, follow `data.next_step` or `error.next_step`.
 
 ## Pace is the safety
 
 - One request every 15-20 s across all processes; a command with several requests (`me`, `ads` over pages) takes minutes. Run one Milanuncios command at a time, never in parallel or in a loop.
-- Exit 5 (STOP) means 403, 429 or captcha and starts a cool-down (`doctor` shows it in `data.halt`). Report it and wait; after it ends try ONE read, and if it blocks again leave it for the user to solve in Chrome.
+- Exit 5 (STOP) means 403, 429 or captcha and starts a cool-down (`doctor` shows it in `data.halt`). Report it and wait; after it ends try ONE read, and if it blocks again report it. An Imperva interruption page on login means the bot-check cookie went stale: delete the cookie jar and the `halt` file (paths in `doctor`) so the next run imports a fresh one from the Chrome profile's files.
 
 ## Read
 

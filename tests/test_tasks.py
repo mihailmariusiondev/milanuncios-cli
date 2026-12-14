@@ -242,7 +242,7 @@ def test_401_read_renews_once_over_http(cli, capsys, monkeypatch, command, body,
 def test_refresh_cookie_rejected_ends_in_login_hint(cli, capsys, monkeypatch):
     monkeypatch.setattr(requests.Session, "request", lambda session, method, url, **kw: Resp(401))
     code, env = run(cli, capsys, monkeypatch, "--json", "doctor", "--live")
-    assert (code, env["outcome"]) == (3, "auth") and "Log in again" in env["error"]["next_step"]
+    assert (code, env["outcome"]) == (3, "auth") and "credential variables" in env["error"]["next_step"]
 
 
 def test_read_renews_before_known_expiry(cli, capsys, monkeypatch):
@@ -257,11 +257,22 @@ def test_read_renews_before_known_expiry(cli, capsys, monkeypatch):
     assert (code, env["outcome"], timeline) == (0, "ok", ["refresh", "bearer"])
 
 
+def test_write_takes_a_fresh_bearer_before_it_is_sent(cli):
+    session = cli.web_session()
+    session.bearer_exp = cli.time.time() + 5  # about to lapse
+    cli.DRY = False
+    renewed = []
+    cli.refresh_session = lambda s: renewed.append(1) or s.hdr.update({"X-Adevinta-Bearer": "fresh"}) or True
+    cli.reply = lambda *_: Resp(200, {})
+    cli.gw(session, "POST", "personalisation", "/v1/users/1000001/favorites", write=True)
+    assert renewed == [1] and len(cli.calls) == 1
+
+
 def test_write_401_never_renews_or_resends(cli):
     session = cli.web_session()
-    session.asc_expires = cli.time.time() + 1
+    session.asc_expires = cli.time.time() + 3600  # nothing to renew ahead of time
     cli.DRY = False
-    cli.refresh_session = lambda s: pytest.fail("a write must never renew")
+    cli.refresh_session = lambda s: pytest.fail("a 401 on a write must never renew and replay")
     cli.reply = lambda *_: Resp(401)
     with pytest.raises(cli.CliError) as exc:
         cli.gw(session, "POST", "personalisation", "/v1/users/1000001/favorites", write=True)
@@ -376,3 +387,22 @@ def test_photo_preview_shows_image_id_and_sorting(cli, capsys, monkeypatch, tmp_
     request = env["data"]["requests"][-1]
     assert request["method"] == "PUT" and request["url"].endswith("/123456/media")
     assert all(item.keys() == {"id", "sorting"} for item in request["body"]["media"]["images"])
+
+
+def test_reply_held_by_moderation_is_reported_not_failed(cli, capsys, monkeypatch):
+    """The chat keeps a new account's message in `pending_messages` (only the sender sees it): it was sent, so exit 0 with pending_moderation."""
+    sent = []
+
+    def request(session, method, url, **kw):
+        if url.endswith("/session-token"):
+            return Resp(body={"sessionToken": "synthetic"})
+        if url.endswith("/message"):
+            sent.append(kw["json"]["message"]["id"])
+            return Resp(body={})
+        pending = [{"message": {"id": sent[0], "type": "regular", "text": "hola", "created_at": "2026-12-14T10:00:00Z", "user": {"id": "1000001"}}}] if sent else []
+        channel = {"channel": {"id": "synthetic-channel", "config": {"max_message_length": 300}, "extra_data": {}}, "messages": [], "pending_messages": pending, "members": []}
+        return Resp(body={"channels": [channel]})
+
+    monkeypatch.setattr(requests.Session, "request", request)
+    code, env = run(cli, capsys, monkeypatch, "--json", "--confirm", "reply", "synthetic-channel", "hola")
+    assert (code, env["outcome"], env["data"]["pending_moderation"]) == (0, "ok", True)
