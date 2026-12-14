@@ -356,7 +356,7 @@ LOGIN_STEP = ("set the Milanuncios email and password variables (`milanuncios do
               + (f", start it with `{BROWSER_CMD}`" if BROWSER_CMD else "") + ")")
 
 
-def web_session(anon=False):
+def web_session(anon=False, preview=False):
     """Cookie session + the headers the web app's gateway calls carry. anon=True: public reads (search, profiles, category data) work without a login.
     No session in the jar: log in with the configured password (once; the jar keeps the session) or, without credentials, exit 3 on the first real request."""
     ck = stored_cookies()
@@ -367,7 +367,7 @@ def web_session(anon=False):
     s.renew_session = True
     s.hdr = {**({"X-MA-User-Id": s.uid} if s.uid else {}), "X-MA-Client": "WEB", "X-Adevinta-Channel": "web-desktop", "x-adevinta-skip-csrf": "true", "Accept": "application/json, application/hal+json",
              "Referer": "https://www.milanuncios.com/mis-anuncios/", "Origin": "https://www.milanuncios.com"}
-    if "ma_uid" not in ck and not anon and all(credentials()): login(s)
+    if "ma_uid" not in ck and not anon and not preview and all(credentials()): login(s)  # a write preview never sends the password
     return s
 
 
@@ -1612,7 +1612,7 @@ def main():
         if args.cmd == "ad-create":
             if not math.isfinite(args.price) or args.price < 0: raise CliError("price must be finite and nonnegative", 2)
             if DRY: return args.fn(None, args) or 0  # network-free preview: no cookie read
-        return args.fn(web_session(anon=args.cmd in PUBLIC), args) or 0
+        return args.fn(web_session(anon=args.cmd in PUBLIC, preview=DRY and not read), args) or 0
     except CliError as e:
         return fail(e)
     except requests.RequestException as e:

@@ -15,7 +15,7 @@ Skill: `skill/SKILL.md`
 
 ## Gotchas
 - `milanuncios` is one executable file at the repo root. The login endpoint needs Imperva's `reese84` cookie, which only a browser can mint: the first run copies it (and the session) from a Chrome profile's files on disk into the CLI's cookie jar; nothing else uses a browser.
-- Config is optional `KEY=VALUE` lines in `$XDG_CONFIG_HOME/milanuncios-cli/config` (template: `config.example`); the environment wins. Keys: `MILANUNCIOS_CHROME_PROFILE`, `MILANUNCIOS_CDP_PORT`, `MILANUNCIOS_STATE`, `MILANUNCIOS_BROWSER_CMD`.
+- Config is optional `KEY=VALUE` lines in `$XDG_CONFIG_HOME/milanuncios-cli/config` (template: `config.example`); the environment wins. Keys: `MILANUNCIOS_CHROME_PROFILE`, `MILANUNCIOS_STATE`, `MILANUNCIOS_BROWSER_CMD`, `MILANUNCIOS_ACCOUNT`, `MILANUNCIOS_COOKIE_FILE`, `MILANUNCIOS_ENV_FILE`.
 - `MILANUNCIOS_STATE` holds the shared request clock and the cool-down file: one command at a time, never loop a live command.
 - `--live` commands (`doctor --live`, `drift --live`) hit the real site: run by hand only. Tests are offline (sockets disabled, fictional fixtures).
 - `docs/` (route inventories, response schemas) is read by the CLI at runtime and packaged into the wheel; `COVERAGE.md` says how `tools/` rebuilds it.

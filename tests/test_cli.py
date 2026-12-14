@@ -293,3 +293,10 @@ def test_removed_commands_have_no_parser(cli):
     with (ROOT / "docs" / "retired-commands.tsv").open(encoding="utf-8") as f:
         removed = {r["name"] for r in csv.DictReader(f, delimiter="\t")}
     assert removed and removed.isdisjoint(cli.command_parsers()) and removed.isdisjoint(cli.HELP)
+
+
+def test_write_preview_without_session_never_sends_the_password(cli, capsys, monkeypatch):
+    monkeypatch.setenv("MILANUNCIOS_EMAIL", "user@example.test"); monkeypatch.setenv("MILANUNCIOS_PASSWORD", "synthetic")
+    m = load(cli.calls, logged_in=False)
+    run(m, capsys, monkeypatch, "--json", "listing", "delete", "1000009")
+    assert not any(c[1].endswith("/v4/auth/token") for c in cli.calls)
