@@ -140,7 +140,7 @@ def main():
     global LOCK, SESSION
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
-    parser.add_argument("--cdp", type=int, choices=[9222, 9223], default=9222)
+    parser.add_argument("--cdp", type=int, default=9222)
     parser.add_argument("--session", default=SESSION)
     parser.add_argument("--lock", default=LOCK)
     args = parser.parse_args()
