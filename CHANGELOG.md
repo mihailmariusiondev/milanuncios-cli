@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Cap the page walks of one run at 20 pages: the ad lookup by uuid or title (`iter_ads`) and the chat lookup by name (`resolve`, `all_channels`) stop with exit 4 and a `next_step` naming the id to pass. A chat id is still queried directly. Page sizes unchanged (no capture records the web's).
 - A mistyped command or flag is a usage envelope (exit 2) that names the bad word and puts the corrected full command in `next_step` (`Did you mean \`milanuncios doctor --live\`?`), else the `--help` to run.
 
 - Chat: `block USER_ID`, `unblock USER_ID` and `blocked` (the web chat menu's block, through Stream Chat; the list is read back after a write), and `reply CHAT [TEXT] --attach FILE` (one jpg, png, gif or pdf, the types the web composer accepts).

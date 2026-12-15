@@ -673,11 +673,23 @@ def ads_count(s, args):
     c = gw(s, "GET", "classifieds", f"/v1/users/{s.uid}/classifieds/count")["classifiedsCount"]; out(c, [json.dumps(c)])
 
 
+WALKED = [0]  # rule 16: list pages read by the walks of this run (ads, inbox), shared by all of them
+MAX_WALK = 20  # shortcut: no --all, since no command walks for the user; raise it only with one
+
+
+def walk_left():
+    """Take one page of the run's budget; False when the 20 pages are spent."""
+    if WALKED[0] >= MAX_WALK: return False
+    WALKED[0] += 1
+    return True
+
+
 def iter_ads(s, statuses=("ACTIVE", "PAUSED", "PENDING")):
-    """Every ad of mine, status by status, page by page (50 per page) until a short page."""
+    """Every ad of mine, status by status, page by page (50 per page) until a short page; stops with an error after 20 pages in a run, never silently short."""
     for st in statuses:
         page = 1
         while True:
+            if not walk_left(): raise CliError(f"more than {MAX_WALK} pages of ads read in one run", 4, hint="use the legacy id from `milanuncios ads --page P`")
             rows = gw(s, "GET", "classifieds", f"/v3/users/{s.uid}/classifieds?" + urllib.parse.urlencode({"page": page, "resultsPerPage": 50, "status": st}))["ads"]
             yield from rows
             if len(rows) < 50: break
@@ -1096,8 +1108,9 @@ def rows_of(st, ch, pending=False):
 
 
 def all_channels(st, hidden=False, page=50):
+    """Inbox pages, newest first, until a short page or the run's 20 pages are spent."""
     offset = 0
-    while True:
+    while walk_left():
         rows = inbox(st, page, hidden, offset)
         yield from rows
         if len(rows) < page: return
@@ -1114,6 +1127,7 @@ def resolve(st, key, hidden=False):
     hits = [c for c in all_channels(st, hidden) if key.lower() in (c["channel"]["id"] + c["channel"]["extra_data"].get("name", "") + other(st, c)).lower()]
     exact = [c for c in hits if c["channel"]["id"] == key]
     hits = exact or hits
+    if not hits and WALKED[0] >= MAX_WALK: raise CliError(f"{key!r}: no match in the newest {MAX_WALK * 50} conversations", 4, hint="pass the conversation id from `milanuncios inbox`")
     if len(hits) != 1: raise CliError(f"{key!r}: {len(hits)} conversations match" + "".join(f"\n  {c['channel']['id']}  {other(st, c)} | {c['channel']['extra_data'].get('name')}" for c in hits[:20]), 2)
     return hits[0]["channel"]["id"]
 

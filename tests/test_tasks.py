@@ -479,3 +479,24 @@ def test_reply_with_attachment_uploads_first_and_sends_the_url(cli, capsys, monk
     assert upload["files"]["file"][0] == "p.png" and upload["files"]["file"][2] == "image/png"
     body = next(k["json"]["message"] for m, u, k in seen if u == "message")
     assert body["attachments"] == [{"type": "image", "image_url": "https://cdn.test/p.png", "fallback": "p.png"}]
+
+
+def test_ad_and_inbox_walks_stop_at_20_pages(cli, capsys, monkeypatch):
+    """Rule 16: a lookup that walks pages sends at most 20 requests, whatever the account holds."""
+    full = [{"id": f"a{i}", "title": "t", "status": "ACTIVE", "legacyId": i} for i in range(50)]
+    cli.reply = lambda method, url: Resp(200, {"ads": full})
+    code, env = run(cli, capsys, monkeypatch, "--json", "listing", "show", "no-such-ad")
+    assert code == 4
+    assert len(cli.calls) == 20 and "legacy id" in env["error"]["next_step"]
+    cli.calls.clear(); cli.WALKED[0] = 0
+    chan = fixture("channels.json")["channels"][0]
+    cli.reply = lambda method, url: Resp(200, {"sessionToken": "t"} if url.endswith("/session-token") else {"channels": [chan] * 50})
+    code, env = run(cli, capsys, monkeypatch, "--json", "chat", "zzz-no-such-name")
+    assert code == 4 and len([u for _, u in cli.calls if u.split("?")[0].endswith("/channels")]) == 20 and "inbox" in env["error"]["next_step"]
+
+
+def test_exact_chat_id_walks_nothing(cli, capsys, monkeypatch):
+    chan = fixture("channels.json")["channels"][0]; cid = "a" * 24; chan["channel"]["id"] = cid
+    cli.reply = lambda method, url: Resp(200, {"sessionToken": "t"} if url.endswith("/session-token") else {"channels": [chan]})
+    run(cli, capsys, monkeypatch, "--json", "chat", cid)
+    assert cli.WALKED[0] == 0 and len([u for _, u in cli.calls if u.split("?")[0].endswith("/channels")]) == 2  # the existence query, then the read
