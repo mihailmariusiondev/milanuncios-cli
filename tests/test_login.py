@@ -52,12 +52,12 @@ def test_password_login_sends_the_grant_keeps_the_jar_and_never_opens_chrome(cli
     assert set(cli.stored_cookies()) >= {"ma_uid", "ma_refresh_token"}
 
 
-def test_wrong_password_is_exit_3_with_an_hour_cooldown(cli, capsys, monkeypatch):
+def test_wrong_password_is_exit_3_and_stops_this_accounts_logins_for_an_hour(cli, capsys, monkeypatch):
     logged_out(cli, monkeypatch)
     sent = []
     transport(monkeypatch, Resp(401, {"errors": [{"code": "ms-ma--authentication.invalid-login-credentials"}]}), sent)
     code, env = run(cli, capsys, monkeypatch, "--json", "doctor", "--live")
-    assert (code, env["outcome"]) == (3, "auth") and 3500 < cli.halt_until() - time.time() <= 3600
+    assert (code, env["outcome"]) == (3, "auth") and 3500 < cli.login_halt_until() - time.time() <= 3600 and cli.halt_until() == 0
     assert len(sent) == 1 and "synthetic-password" not in json.dumps(env)
 
 
@@ -121,11 +121,17 @@ def test_a_named_account_logs_in_with_its_password_and_only_chromes_bot_check_co
 
 
 @pytest.mark.parametrize("body", [{"errors": [{"code": "ms-ma--authentication.login-blocked", "message": "No se ha podido entrar en la cuenta."}]}, {}])
-def test_a_login_401_that_is_not_a_wrong_password_names_its_reason_and_halts_nothing(cli, capsys, monkeypatch, body):
+def test_a_blocked_login_names_its_reason_and_stops_only_this_accounts_logins(cli, capsys, monkeypatch, body):
     logged_out(cli, monkeypatch)
     sent = []
     transport(monkeypatch, Resp(401, body), sent)
     code, env = run(cli, capsys, monkeypatch, "--json", "doctor", "--live")
-    assert (code, env["outcome"]) == (3, "auth") and cli.halt_until() == 0
+    assert (code, env["outcome"]) == (3, "auth") and cli.halt_until() == 0 and cli.login_halt_until() > time.time()
     assert "email or password" not in env["error"]["message"] and len(sent) == 1
     assert ("No se ha podido" in env["error"]["message"]) == bool(body)
+    code, env = run(cli, capsys, monkeypatch, "--json", "doctor", "--live")  # the next command does not try again
+    assert (code, env["outcome"]) == (3, "auth") and len(sent) == 1 and "cool-down" in env["error"]["message"]
+    code, env = run(cli, capsys, monkeypatch, "--json", "doctor")  # offline doctor shows it
+    assert env["data"]["login_halt"]["active"] is True and env["data"]["halt"]["active"] is False
+    monkeypatch.setattr(cli, "ACCOUNT", "TEST_OTHER")  # another account is not stopped
+    assert cli.login_halt_until() == 0

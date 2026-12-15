@@ -107,6 +107,21 @@ def pace(*, from_end=False):
                 os.utime(clock)
 
 
+def login_halt_file():
+    return os.path.join(STATE, f"login-halt-{ACCOUNT.lower() or 'default'}")
+
+
+def login_halt_until():
+    try: return float(open(login_halt_file()).read())
+    except (OSError, ValueError): return 0.0
+
+
+def login_halt(secs):
+    """A refused password login stops further logins of this account only; other accounts and reads with a live session go on."""
+    os.makedirs(STATE, exist_ok=True)
+    with open(login_halt_file(), "w") as f: f.write(str(time.time() + secs))
+
+
 def halt(secs):
     """403/429/captcha: remember a cool-down for later processes (Retry-After as sent, no 6 h cap). Nothing is retried."""
     secs = min(max(secs, 1), 30 * 86400)  # only to keep the timestamp representable; the error shows the applied wait
@@ -334,17 +349,18 @@ def login(s):
     answers an interruption page, exit 5). The refresh cookie it sets keeps the session; the credentials are read only here."""
     email, password = credentials()
     if not (email and password): raise CliError("no Milanuncios session", 3, hint=LOGIN_STEP)
+    if time.time() < (until := login_halt_until()):
+        raise CliError(f"no login for this account: Milanuncios refused it; cool-down for another {int(until - time.time())} s", 3, None, f"wait until {datetime.fromtimestamp(until):%Y-%m-%d %H:%M:%S}, fix the cause (see the earlier error), then try ONE command")
     s.renew_session, s.uid = False, None
     s.hdr.pop("X-MA-User-Id", None)
     try:
         answer = gw(s, "POST", "authentication", "/v4/auth/token", json={"loginIdentifier": email, "password": password, "clientId": "all-ma--web", "grantType": "password"})
     except CliError as error:
         reason = getattr(error, "api_error", None) or {}
-        if error.http == 401 and "invalid-login-credentials" in str(reason.get("code")):  # a wrong password stops everything for an hour: retrying could lock the account
-            halt(3600)
-            raise CliError("Milanuncios rejected the email or password; cool-down 3600 s", 3, 401, "fix the credential variables (milanuncios doctor lists their names), then wait out the cool-down") from None
-        if error.http == 401:  # any other 401 (blocked account, bot check, unknown reason) is not a wrong password and halts nothing
-            raise CliError(f"Milanuncios refused the login: {reason.get('message') or reason.get('code') or 'HTTP 401, no reason given'}", 3, 401, "the credentials were not rejected as wrong: check the account in a browser (blocked or needs a check), then rerun") from None
+        if error.http == 401:  # wrong password, blocked account or bot check: stop at the first refusal, for this account only (retrying could lock it)
+            login_halt(3600)
+            why = "rejected the email or password" if "invalid-login-credentials" in str(reason.get("code")) else f"refused the login: {reason.get('message') or reason.get('code') or 'HTTP 401, no reason given'}"
+            raise CliError(f"Milanuncios {why}; no login for this account for 3600 s", 3, 401, "check the credential variables (milanuncios doctor lists their names) or the account in a browser, then wait out the cool-down") from None
         raise
     s.uid = answer["userId"]; s.hdr["X-MA-User-Id"] = s.uid
     use_bearer(s, answer["session"]["accessToken"]["token"])
@@ -526,7 +542,7 @@ def doctor(args):
            "credential_names": [f"MILANUNCIOS_{ACCOUNT + '_' if ACCOUNT else ''}EMAIL", f"MILANUNCIOS_{ACCOUNT + '_' if ACCOUNT else ''}PASSWORD", "ma_uid", "ma_refresh_token", "reese84", "MILANUNCIOS_COOKIE_FILE", "MILANUNCIOS_ENV_FILE", "MILANUNCIOS_CHROME_PROFILE"], "exit_codes": EXITS, "config": {"file": CONFIG_FILE, "exists": os.path.isfile(CONFIG_FILE)}, "chrome_profile": PROFILE, "chrome_profile_exists": os.path.isdir(PROFILE),
            "stored_login": {"file": COOKIE_FILE, "exists": os.path.isfile(COOKIE_FILE)}, "credentials_set": all(credentials()),
            "login": {"present": False, "uid_present": False, "asc_present": False, "asc_expires": None, "refresh_present": False, "bot_check_present": False}, "paths": {"state_dir": STATE, "docs": str(Path(__file__).resolve().parent / "docs")},
-           "pacing": "15-20 s between requests, shared clock", "halt": {"active": time.time() < halt_until(), "until": datetime.fromtimestamp(halt_until()).isoformat(timespec="seconds") if halt_until() else None},
+           "pacing": "15-20 s between requests, shared clock", "halt": {"active": time.time() < halt_until(), "until": datetime.fromtimestamp(halt_until()).isoformat(timespec="seconds") if halt_until() else None}, "login_halt": {"active": time.time() < login_halt_until(), "until": datetime.fromtimestamp(login_halt_until()).isoformat(timespec="seconds") if login_halt_until() else None},
            "live": None, "user": None, "missing_setup": []}
     try:
         jar = stored_cookies(save=False)
