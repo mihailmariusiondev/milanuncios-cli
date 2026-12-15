@@ -339,9 +339,12 @@ def login(s):
     try:
         answer = gw(s, "POST", "authentication", "/v4/auth/token", json={"loginIdentifier": email, "password": password, "clientId": "all-ma--web", "grantType": "password"})
     except CliError as error:
-        if error.http == 401:  # a wrong password stops everything for an hour: retrying could lock the account
+        reason = getattr(error, "api_error", None) or {}
+        if error.http == 401 and "invalid-login-credentials" in str(reason.get("code")):  # a wrong password stops everything for an hour: retrying could lock the account
             halt(3600)
             raise CliError("Milanuncios rejected the email or password; cool-down 3600 s", 3, 401, "fix the credential variables (milanuncios doctor lists their names), then wait out the cool-down") from None
+        if error.http == 401:  # any other 401 (blocked account, bot check, unknown reason) is not a wrong password and halts nothing
+            raise CliError(f"Milanuncios refused the login: {reason.get('message') or reason.get('code') or 'HTTP 401, no reason given'}", 3, 401, "the credentials were not rejected as wrong: check the account in a browser (blocked or needs a check), then rerun") from None
         raise
     s.uid = answer["userId"]; s.hdr["X-MA-User-Id"] = s.uid
     use_bearer(s, answer["session"]["accessToken"]["token"])
@@ -489,7 +492,10 @@ def send(s, method, url, **kw):
         hint = RENEW_STEP if gateway and getattr(s, "uid", None) else LOGIN_STEP
         if host == urllib.parse.urlsplit(STREAM).hostname:
             hint = "run `milanuncios inbox` to acquire a fresh chat token; if that fails, run `milanuncios doctor --live`"
-        raise CliError(f"{what}: HTTP 401", 3, 401, hint)
+        error = CliError(f"{what}: HTTP 401", 3, 401, hint)
+        try: error.api_error = r.json()["errors"][0]  # the gateway's own reason: login() tells a wrong password from a blocked account by it
+        except (ValueError, KeyError, IndexError, TypeError): error.api_error = {}
+        raise error
     if not 200 <= r.status_code < 300:
         raise CliError(f"{what}: HTTP {r.status_code} {redact_body(r.text, 200)}", 4, r.status_code)
     if raw: return r

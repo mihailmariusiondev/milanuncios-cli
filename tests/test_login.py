@@ -118,3 +118,14 @@ def test_a_named_account_logs_in_with_its_password_and_only_chromes_bot_check_co
     assert code == 0 and sent[0][1].endswith("/v4/auth/token") and sent[0][3] == {"reese84"}
     jar = json.loads(open(cli.COOKIE_FILE).read())
     assert jar["ma_uid"]["value"] == "1000009" and jar["ma_refresh_token"]["value"] == "refresh-synthetic"
+
+
+@pytest.mark.parametrize("body", [{"errors": [{"code": "ms-ma--authentication.login-blocked", "message": "No se ha podido entrar en la cuenta."}]}, {}])
+def test_a_login_401_that_is_not_a_wrong_password_names_its_reason_and_halts_nothing(cli, capsys, monkeypatch, body):
+    logged_out(cli, monkeypatch)
+    sent = []
+    transport(monkeypatch, Resp(401, body), sent)
+    code, env = run(cli, capsys, monkeypatch, "--json", "doctor", "--live")
+    assert (code, env["outcome"]) == (3, "auth") and cli.halt_until() == 0
+    assert "email or password" not in env["error"]["message"] and len(sent) == 1
+    assert ("No se ha podido" in env["error"]["message"]) == bool(body)

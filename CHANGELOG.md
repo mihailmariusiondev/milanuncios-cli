@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A login answered 401 now halts for an hour and says «wrong password» only when the gateway names invalid credentials. Any other 401 (a blocked account answers `login-blocked`) exits 3 with the gateway's own message and starts no cool-down.
 - A named account (`MILANUNCIOS_ACCOUNT`) never takes its login from the owner Chrome: without its own jar it takes only the bot-check cookie and logs in with its password, and a renewal never copies Chrome's login into a jar without one. Before, its first run copied the owner Chrome's login into its jar.
 - A refused bot-check cookie (Imperva interruption page) or session is re-copied once from the owner Chrome profile's files, with one repeat of the read and no cool-down when the profile holds a newer one; the User-Agent is the owner Chrome's own (`MILANUNCIOS_USER_AGENT` overrides).
 - Log in over plain HTTP with the email and password (`POST /v4/auth/token`, grant `password`), keep the session in the CLI's own cookie jar and log in again when the refresh cookie dies. `listing create` and `listing options` no longer drive Chrome: the CDP transport (`publish_runtime.py`, `MILANUNCIOS_CDP_PORT`) is removed. The Chrome profile is read from disk once, only to import the Imperva bot-check cookie the login endpoint requires.

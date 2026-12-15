@@ -215,7 +215,7 @@ Run `uv run --locked pytest` for the offline tests. The wheel includes the CLI a
 Version 2.2.0. See the [changelog](CHANGELOG.md), [MIT licence](LICENSE) and [security reporting instructions](SECURITY.md).
 
 ## Troubleshooting
-- Exit 3 `auth`: no session and no credentials, or the password was rejected (1 h cool-down, retrying could lock the account): set the two credential variables (`doctor` lists their names).
+- Exit 3 `auth`: no session and no credentials, or the gateway named the credentials invalid (1 h cool-down, retrying could lock the account; any other login 401, such as a blocked account, exits 3 with the gateway's message and no cool-down): set the two credential variables (`doctor` lists their names).
 - Exit 5 with "Imperva interruption page": the bot-check cookie is stale and the owner Chrome profile holds no newer one (a newer one is copied by itself, with one repeat and no cool-down); open milanuncios.com once in the owner Chrome, wait out the cool-down, then try one read.
 - Exit 5 `halted`: Milanuncios answered 403, 429 or a captcha; wait for the cool-down (`doctor` shows it), then try ONE read.
 - Commands feel slow: requests are paced 15-20 s apart on purpose.
