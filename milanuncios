@@ -4,7 +4,7 @@
 # dependencies = ["requests==2.34.2", "yt-dlp==2026.11.23"]
 # ///
 """Milanuncios client for agents: the web app's own gateways + Stream Chat (logged-in session, no browser). Paced like a person. Run `milanuncios COMMAND --help`; coverage table in COVERAGE.md."""
-import argparse, base64, fcntl, hashlib, io, json, math, mimetypes, os, random, re, shlex, subprocess, sys, time, urllib.parse, uuid
+import argparse, base64, difflib, fcntl, hashlib, io, json, math, mimetypes, os, random, re, shlex, subprocess, sys, time, urllib.parse, uuid
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -1435,7 +1435,33 @@ class Parser(argparse.ArgumentParser):
     def __init__(self, *a, **k):
         super().__init__(*a, **{"allow_abbrev": False, **k})  # `--conf` must not mean --confirm: an approval hook can then match the full flag
 
-    def error(self, message): raise CliError(f"usage: {message.split(' (choose from')[0]}", 2, hint="see `milanuncios --help` for the commands")
+    def error(self, message): raise CliError(f"usage: {message.split(' (choose from')[0]}", 2, hint=usage_hint(p, ARGV, message))
+
+
+ARGV = []  # the arguments being parsed: a usage error's hint quotes them with the typo fixed
+
+
+def usage_hint(parser, argv, message):
+    """hint of an argparse error: the full corrected command when a valid word is close to the bad one, else the --help to run.
+    Same function as cli_session.cli.hint (this CLI does not depend on cli-session). shortcut: reads argparse's private _actions."""
+    sub, path = parser, [parser.prog]
+    for tok in argv:
+        for a in sub._actions:
+            if isinstance(a, argparse._SubParsersAction) and tok in a.choices:
+                sub = a.choices[tok]
+                path.append(tok)
+                break
+    bad = re.match(r"unrecognized arguments: (\S+)", message) or re.search(r"invalid choice: '([^']*)'", message)
+    if bad:
+        word = bad[1].split("=")[0]
+        if word.startswith("-"):
+            pool = [s for a in sub._actions for s in a.option_strings]
+        else:
+            pool = re.sub(r"['\"]", "", (re.search(r"choose from (.*)\)", message) or [None, ""])[1]).split(", ")
+        close = difflib.get_close_matches(word, pool, 1, 0.6)
+        if close:
+            return "Did you mean `%s`?" % shlex.join([parser.prog] + [close[0] + t[len(word):] if t.split("=")[0] == word else t for t in argv])
+    return f"Run `{' '.join(path)} --help`."
 
 
 p = Parser(prog="milanuncios", formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__, epilog="Exit codes: " + "; ".join(f"{k} {v}" for k, v in EXITS.items()) + ". Every write previews offline unless --confirm (abbreviated flags are rejected). Pagination: -n/--limit N, --page P.")
@@ -1689,7 +1715,7 @@ def main():
             argv = argv[:i] + argv[i + 1:]
             if all(a in {"--json", "--help", "-h"} for a in argv):
                 return out(HELP, [f"{n:<44} {h}" for n, h in HELP.items()] + ["", "run one as `milanuncios api NAME ...` or `milanuncios NAME ...`; arguments: `milanuncios NAME --help`"]) or 0
-        args = p.parse_args(argv); DRY, JSON = args.dry_run or not args.confirm, args.json
+        ARGV[:] = argv; args = p.parse_args(argv); DRY, JSON = args.dry_run or not args.confirm, args.json
         ACTIVE_COMMAND = args.task_name
         read = args.fn in (table_read, search) or (args.fn is action and ACTIONS[args.cmd][3] == "live")
         if not read and (opt := argv_secret(args)):  # process arguments are visible to every local user and land in shell history

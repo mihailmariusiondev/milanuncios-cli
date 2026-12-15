@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A mistyped command or flag is a usage envelope (exit 2) that names the bad word and puts the corrected full command in `next_step` (`Did you mean \`milanuncios doctor --live\`?`), else the `--help` to run.
+
 - Chat: `block USER_ID`, `unblock USER_ID` and `blocked` (the web chat menu's block, through Stream Chat; the list is read back after a write), and `reply CHAT [TEXT] --attach FILE` (one jpg, png, gif or pdf, the types the web composer accepts).
 - Add the routes the current web bundle calls and the inventory lacked: the reservation status of an ad (two routes), an ad's tracking data, the car makes dictionary, the SEO search-url variants and the v2 saved-search update (`milanuncios api --help`). `docs/COVERAGE.md` lists every site feature against its command.
 - A login answered 401 now halts for an hour and says «wrong password» only when the gateway names invalid credentials. Any other 401 (a blocked account answers `login-blocked`) exits 3 with the gateway's own message and starts no cool-down.
