@@ -58,14 +58,18 @@ Chats:
       my chats with the unread total; ids for chat/reply
   chat CONVERSATION [-n N]
       messages of one chat (id, or part of the ad title or person)
-  reply CONVERSATION "TEXT"
-      send a message and read it back (quote the text)
+  reply CONVERSATION "TEXT" [--attach FILE]
+      send a message (and one jpg, png, gif or pdf) and read it back (quote the text)
   mark-read CONVERSATION
       mark a chat as read (sends the read receipt)
   hide CONVERSATION
       hide a chat from my inbox
   show CONVERSATION
       show a hidden chat again
+  blocked
+      users I blocked in the chat
+  block USER_ID | unblock USER_ID
+      block or unblock a chat counterpart (the numeric id in `inbox` `with`)
 
 My listings (AD_ID = legacy id, uuid or part of the title, from `listings`):
   listings [--status ACTIVE|PAUSED] [--keyword K] [-n N]
@@ -110,7 +114,7 @@ Maintenance:
       has the site changed since the saved reference
 
 Writes (reply, contact, listing edit/renew/pause/resume/reserve/delete/create, favorite...) only preview: add --confirm to execute.
-Advanced endpoint help (255 commands): `milanuncios api --help`; run one as `milanuncios api NAME` (or plain `milanuncios NAME`). Arguments: `milanuncios COMMAND --help`.
+Advanced endpoint help (267 commands): `milanuncios api --help`; run one as `milanuncios api NAME` (or plain `milanuncios NAME`). Arguments: `milanuncios COMMAND --help`.
 
 positional arguments:
   COMMAND

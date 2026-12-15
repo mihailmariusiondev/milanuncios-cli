@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Chat: `block USER_ID`, `unblock USER_ID` and `blocked` (the web chat menu's block, through Stream Chat; the list is read back after a write), and `reply CHAT [TEXT] --attach FILE` (one jpg, png, gif or pdf, the types the web composer accepts).
+- Add the routes the current web bundle calls and the inventory lacked: the reservation status of an ad (two routes), an ad's tracking data, the car makes dictionary, the SEO search-url variants and the v2 saved-search update (`milanuncios api --help`). `docs/COVERAGE.md` lists every site feature against its command.
 - A login answered 401 now halts for an hour and says «wrong password» only when the gateway names invalid credentials. Any other 401 (a blocked account answers `login-blocked`) exits 3 with the gateway's own message and starts no cool-down.
 - A named account (`MILANUNCIOS_ACCOUNT`) never takes its login from the owner Chrome: without its own jar it takes only the bot-check cookie and logs in with its password, and a renewal never copies Chrome's login into a jar without one. Before, its first run copied the owner Chrome's login into its jar.
 - A refused bot-check cookie (Imperva interruption page) or session is re-copied once from the owner Chrome profile's files, with one repeat of the read and no cool-down when the profile holds a newer one; the User-Agent is the owner Chrome's own (`MILANUNCIOS_USER_AGENT` overrides).

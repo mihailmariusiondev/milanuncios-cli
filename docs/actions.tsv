@@ -164,3 +164,12 @@ wallets-users-payment-methods-default-put	PUT	wallets	api/v1/users/{}/payment-me
 wallets-users-validations-sca-post	POST	wallets	api/v1/users/{}/validations/sca	dry-run
 wallets-users-validations-sca-consents-post	POST	wallets	api/v1/users/{}/validations/sca-consents	dry-run
 wallets-withdraws-post	POST	wallets	api/v1/withdraws	dry-run
+addetail-classifieds-tracking	GET	addetail	v1/classifieds/{}/tracking	live
+products-transactions-classifieds-reservation-status	GET	products	transactions/v1/classifieds/{}/reservation-status	live
+products-transactions-me-classifieds-reservation-status	GET	products	transactions/v1/me/classifieds/{}/reservation-status	live
+searchapi-dictionaries-cars-makes	GET	searchapi	v1/dictionaries/cars/makes	live
+searchapi-search-urls-anuncios	GET	searchapi	v2/search-urls/anuncios/{}	live
+searchapi-search-urls-barbacoas	GET	searchapi	v2/search-urls/barbacoas/{}	live
+searchapi-search-urls-vigilantes-y-porteros	GET	searchapi	v2/search-urls/vigilantes-y-porteros/{}	live
+searchapi-search-urls-get3	GET	searchapi	v2/search-urls/{}/{}	live
+userprofiles-users-savedsearches-put	PUT	userprofiles	api/v2/users/{}/savedsearches/{}	dry-run

@@ -406,3 +406,76 @@ def test_reply_held_by_moderation_is_reported_not_failed(cli, capsys, monkeypatc
     monkeypatch.setattr(requests.Session, "request", request)
     code, env = run(cli, capsys, monkeypatch, "--json", "--confirm", "reply", "synthetic-channel", "hola")
     assert (code, env["outcome"], env["data"]["pending_moderation"]) == (0, "ok", True)
+
+
+def test_chat_block_unblock_and_attachment_previews_send_nothing(cli, capsys, monkeypatch, tmp_path):
+    for verb in ("block", "unblock"):
+        code, env = run(cli, capsys, monkeypatch, "--json", verb, "700123456")
+        assert (code, env["outcome"]) == (0, "preview")
+        assert env["data"]["requests"][0]["url"].endswith(f"/users/{verb}") and env["data"]["requests"][0]["body"] == {"blocked_user_id": "700123456"}
+    for bad in ("12 34", "../x", "abc", ""):
+        code, env = run(cli, capsys, monkeypatch, "--json", "block", bad)
+        assert (code, env["outcome"]) == (2, "usage"), bad
+    photo = tmp_path / "p.png"; photo.write_bytes(b"\x89PNG")
+    code, env = run(cli, capsys, monkeypatch, "--json", "reply", "synthetic-channel", "--attach", str(photo))
+    reqs = env["data"]["requests"]
+    assert (code, env["outcome"]) == (0, "preview") and reqs[0]["url"].endswith("/channels/messaging/synthetic-channel/image")
+    assert reqs[0]["body"] == {"file": "p.png", "mime": "image/png", "bytes": 4} and reqs[1]["body"]["message"]["attachments"][0]["name"] == "p.png"
+    exe = tmp_path / "x.exe"; exe.write_bytes(b"MZ")
+    code, env = run(cli, capsys, monkeypatch, "--json", "reply", "synthetic-channel", "--attach", str(exe))
+    assert (code, env["outcome"]) == (2, "usage") and "image/png" in env["error"]["message"]
+    code, env = run(cli, capsys, monkeypatch, "--json", "reply", "synthetic-channel")
+    assert (code, env["outcome"]) == (2, "usage")
+    assert cli.calls == []
+
+
+def test_block_is_read_back_and_a_silent_failure_is_reported(cli, capsys, monkeypatch):
+    blocked = []
+
+    def request(session, method, url, **kw):
+        if url.endswith("/session-token"):
+            return Resp(body={"sessionToken": "synthetic"})
+        if url.endswith("/users/block") and method == "POST":
+            if not kw["json"]["blocked_user_id"].startswith("999"):  # a refusal that still answers 201: the list is the proof
+                blocked.append(kw["json"]["blocked_user_id"])
+            return Resp(body={})
+        if url.endswith("/users/unblock"):
+            blocked.remove(kw["json"]["blocked_user_id"])
+            return Resp(body={})
+        return Resp(body={"blocks": [{"blocked_user_id": b} for b in blocked]})
+
+    monkeypatch.setattr(requests.Session, "request", request)
+    code, env = run(cli, capsys, monkeypatch, "--json", "--confirm", "block", "700123456")
+    assert (code, env["outcome"]) == (0, "ok") and blocked == ["700123456"]
+    code, env = run(cli, capsys, monkeypatch, "--json", "blocked")
+    assert code == 0 and env["data"]["blocked"] == ["700123456"]
+    code, env = run(cli, capsys, monkeypatch, "--json", "--confirm", "unblock", "700123456")
+    assert (code, env["outcome"]) == (0, "ok") and blocked == []
+    code, env = run(cli, capsys, monkeypatch, "--json", "--confirm", "block", "999")
+    assert code == 4 and "blocked list does not show it" in env["error"]["message"]
+
+
+def test_reply_with_attachment_uploads_first_and_sends_the_url(cli, capsys, monkeypatch, tmp_path):
+    seen = []
+
+    def request(session, method, url, **kw):
+        seen.append((method, url.rsplit("/", 1)[-1], kw))
+        if url.endswith("/session-token"):
+            return Resp(body={"sessionToken": "synthetic"})
+        if url.endswith("/image"):
+            return Resp(body={"file": "https://cdn.test/p.png"})
+        if url.endswith("/message"):
+            return Resp(body={})
+        mid = next((k["json"]["message"]["id"] for _, u, k in seen if u == "message"), None)
+        msgs = [{"id": mid, "type": "regular", "text": "", "created_at": "2026-12-14T10:00:00Z", "user": {"id": "1000001"}}] if mid else []
+        channel = {"channel": {"id": "synthetic-channel", "config": {"max_message_length": 300}, "extra_data": {}}, "messages": msgs, "members": []}
+        return Resp(body={"channels": [channel]})
+
+    monkeypatch.setattr(requests.Session, "request", request)
+    photo = tmp_path / "p.png"; photo.write_bytes(b"\x89PNG")
+    code, env = run(cli, capsys, monkeypatch, "--json", "--confirm", "reply", "synthetic-channel", "--attach", str(photo))
+    assert (code, env["outcome"], env["data"]["attachments"]) == (0, "ok", 1)
+    upload = next(k for m, u, k in seen if u == "image")
+    assert upload["files"]["file"][0] == "p.png" and upload["files"]["file"][2] == "image/png"
+    body = next(k["json"]["message"] for m, u, k in seen if u == "message")
+    assert body["attachments"] == [{"type": "image", "image_url": "https://cdn.test/p.png", "fallback": "p.png"}]

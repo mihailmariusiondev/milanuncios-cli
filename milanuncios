@@ -1144,13 +1144,30 @@ def chat(s, args):
     out({"id": cid, "with": other(st, c), "ad": title, "messages": rows}, [f"{other(st, c)} | {title} | {cid}"] + [f"{r['at']}  {r['from']}: {r['text']}" for r in rows])
 
 
+ATTACH_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".pdf": "application/pdf"}  # the web chat's acceptedFiles (Messaging chunk)
+
+
+def attachment(path):
+    """(name, bytes, mime) of a chat attachment: only the types the web chat accepts."""
+    mime = ATTACH_TYPES.get(os.path.splitext(path)[1].lower())
+    if not mime: raise CliError(f"{path}: the chat accepts only {', '.join(sorted(set(ATTACH_TYPES.values())))}", 2)
+    try: data = open(path, "rb").read()
+    except OSError as e: raise CliError(f"{path}: {e.strerror}", 2)
+    if not data: raise CliError(f"{path} is empty", 2)
+    return os.path.basename(path), data, mime
+
+
 def reply(s, args):
-    """Network-free preview; when executing: Stream session, resolve the conversation, check the chat's length limit, send, read it back."""
-    text = args.text.strip()
-    if not text: raise CliError("empty text", 2)
+    """Network-free preview; when executing: Stream session, resolve the conversation, check the chat's length limit, send (upload first for --attach), read it back."""
+    text = (args.text or "").strip()
+    att = attachment(args.attach) if args.attach else None
+    if not text and not att: raise CliError("empty text", 2)
     if DRY:
         key = urllib.parse.quote(args.id, safe="")
         body = {"message": {"id": "<generated-message-id>", "text": text}}
+        if att:
+            preview(f"POST {STREAM}/channels/messaging/{key}/{'file' if att[2] == 'application/pdf' else 'image'} " + json.dumps({"file": att[0], "mime": att[2], "bytes": len(att[1])}))
+            body["message"]["attachments"] = [{"type": "<image|file>", "url": "<uploaded-url>", "name": att[0]}]
         preview(f"POST {STREAM}/channels/messaging/{key}/message " + json.dumps(body, ensure_ascii=False))
         return done("")
     st = stream_session(s)
@@ -1158,13 +1175,43 @@ def reply(s, args):
     limit = c["channel"]["config"]["max_message_length"]
     if len(text) > limit: raise CliError(f"text is {len(text)} chars, the chat allows {limit}", 2)
     mid = f"{st.uid}-{uuid.uuid4()}"
-    send(st, "POST", f"{STREAM}/channels/messaging/{cid}/message", json={"message": {"id": mid, "text": text}}, write=True)
+    message = {"id": mid, "text": text}
+    if att:
+        name, data, mime = att; kind = "file" if mime == "application/pdf" else "image"
+        up = send(st, "POST", f"{STREAM}/channels/messaging/{cid}/{kind}", files={"file": (name, data, mime)}, write=True)
+        if not isinstance(up, dict) or not up.get("file"): raise CliError(f"upload of {name} returned no file url: the chat was not changed", 4)
+        message["attachments"] = [{"type": "image", "image_url": up["file"], "fallback": name} if kind == "image" else {"type": "file", "asset_url": up["file"], "title": name, "mime_type": mime, "file_size": len(data)}]
+    send(st, "POST", f"{STREAM}/channels/messaging/{cid}/message", json={"message": message}, write=True)
     back = fetch(st, cid, 10)  # read the chat back
     seen = next((r for r in rows_of(st, back) if r["id"] == mid), None)
     held = seen is None and next((r for r in rows_of(st, back, pending=True) if r["id"] == mid), None)
     if not (seen or held): raise CliError(f"sent {mid} but NOT found when reading the chat back: check `milanuncios chat {cid}` before retrying", 4)
     seen = seen or held
-    out({"id": mid, "at": seen["at"], "pending_moderation": bool(held)}, [f"sent, verified in chat: {mid} at {seen['at']}" + (" (held by the chat's moderation: only you see it until it is released)" if held else "")])
+    out({"id": mid, "at": seen["at"], "pending_moderation": bool(held), "attachments": len(message.get("attachments", []))}, [f"sent, verified in chat: {mid} at {seen['at']}" + (" (held by the chat's moderation: only you see it until it is released)" if held else "")])
+
+
+def blocked_ids(st):
+    r = send(st, "GET", f"{STREAM}/users/block")
+    if not isinstance(r, dict) or not isinstance(r.get("blocks"), list): raise CliError("the blocked-users answer changed shape (no `blocks` list)", 4)
+    return [b["blocked_user_id"] for b in r["blocks"]]
+
+
+def blocked_users(s, args):
+    ids = blocked_ids(stream_session(s))
+    out({"blocked": ids}, [f"{len(ids)} blocked users"] + ids)
+
+
+def user_block(s, args):
+    """block / unblock a chat counterpart (the web chat's menu): Stream /users/block and /users/unblock, then the list is read back. Previews are network-free."""
+    c, who = args.cmd, str(args.id)
+    if not re.fullmatch(r"\d{1,20}", who): raise CliError(f"{who!r} is not a numeric user id (the `with` of `inbox`, or the seller/buyer part of a conversation id)", 2)
+    if DRY:
+        preview(f"POST {STREAM}/users/{c} " + json.dumps({"blocked_user_id": who}))
+        return done("")
+    st = stream_session(s)
+    send(st, "POST", f"{STREAM}/users/{c}", json={"blocked_user_id": who}, write=True)
+    if (who in blocked_ids(st)) != (c == "block"): raise CliError(f"{c} {who} was accepted but the blocked list does not show it: read `milanuncios blocked` before retrying", 4)
+    done(f"{c} {who}: ok", id=who)
 
 
 def chat_state(s, args):
@@ -1464,7 +1511,10 @@ add("personal", personal, "recently viewed / price drops / favourites not yet co
 add("purchases", purchases, "my paid products")
 q = paged(add("chats", chats, "inbox, newest first (pages of -n, --page P)", "chat"), 30); q.add_argument("--hidden", action="store_true", help="hidden conversations")
 q = add("chat", chat, "messages of one conversation (id, or part of the ad title / person)", "chat"); q.add_argument("id"); q.add_argument("-n", "--limit", type=bounded(300), default=50, help="newest N messages (1-300)"); q.add_argument("--hidden", action="store_true")
-q = add("reply", reply, "send a message, then read it back (real person: preview first; --confirm)", "chat"); q.add_argument("id"); q.add_argument("text")
+q = add("reply", reply, "send a message, then read it back (real person: preview first; --confirm)", "chat"); q.add_argument("id"); q.add_argument("text", nargs="?", default=""); q.add_argument("--attach", metavar="FILE", help="also send one file the web chat accepts (jpg, png, gif, pdf)")
+add("blocked", blocked_users, "users I blocked in the chat", "chat")
+for c, h in (("block", "block a chat counterpart (user id): they can no longer message me"), ("unblock", "unblock a user")):
+    add(c, user_block, h, "chat").add_argument("id")
 for c, h in (("mark-read", "mark a conversation read (read receipt)"), ("hide", "hide a conversation from my inbox"), ("show", "show a hidden conversation again"), ("delete-message", "delete one of MY messages (id from `chat --json`)")):
     add(c, chat_state, h, "chat").add_argument("id")
 
@@ -1578,8 +1628,9 @@ TASK_GROUPS = (
                       ("saved-searches", "my saved search alerts"), ("search-save TEXT --category ID [--province ID]", "save a search alert (the site requires a category for keyword alerts)"), ("search-delete SEARCH_ID", "delete a saved search"),
                       ("contact AD_ID TEXT", "first message to a seller about an ad (starts the chat)"))),
     ("Chats", (("inbox [--unread] [-n N] [--page P]", "my chats with the unread total; ids for chat/reply"), ("chat CONVERSATION [-n N]", "messages of one chat (id, or part of the ad title or person)"),
-               ("reply CONVERSATION \"TEXT\"", "send a message and read it back (quote the text)"), ("mark-read CONVERSATION", "mark a chat as read (sends the read receipt)"),
-               ("hide CONVERSATION", "hide a chat from my inbox"), ("show CONVERSATION", "show a hidden chat again"))),
+               ("reply CONVERSATION \"TEXT\" [--attach FILE]", "send a message (and one jpg, png, gif or pdf) and read it back (quote the text)"), ("mark-read CONVERSATION", "mark a chat as read (sends the read receipt)"),
+               ("hide CONVERSATION", "hide a chat from my inbox"), ("show CONVERSATION", "show a hidden chat again"),
+               ("blocked", "users I blocked in the chat"), ("block USER_ID | unblock USER_ID", "block or unblock a chat counterpart (the numeric id in `inbox` `with`)"))),
     ("My listings (AD_ID = legacy id, uuid or part of the title, from `listings`)", (("listings [--status ACTIVE|PAUSED] [--keyword K] [-n N]", "my ads (active by default) with legacy id, status, reservation, photos"),
                      ("listing show AD_ID", "one ad with its photos (ad.media.images)"), ("listing stats AD_ID", "its visit statistics"),
                      ("listing renew AD_ID", "renew it (the web’s «renovar» for a live ad; the site may refuse)"), ("listing edit AD_ID [--price EUR] [--title T] [--description D] [--condition C]", "change it; other fields keep their value"),
@@ -1607,7 +1658,7 @@ def command_parsers(parser=p, prefix=""):
 
 LOCAL_COMMANDS = {"doctor", "selftest", "drift", "request", "inbox", "item", "deliveries", "listing options"}  # no fixed route of their own (raw GET escape hatch, task commands composing mapped routes), so absent from docs/inventory.tsv
 # Reads that need no login: only `search` and `profile` are proven anonymous (28/11/2026); the rest of the set is by service and may answer 401.
-WRITE_FNS = (ad_status, listing_renew, ad_edit, ad_create, ad_delete, photo_add, photo_delete, favorite_set, favorites_clear, search_save, reply, chat_state, profile_image)
+WRITE_FNS = (ad_status, listing_renew, ad_edit, ad_create, ad_delete, photo_add, photo_delete, favorite_set, favorites_clear, search_save, reply, chat_state, user_block, profile_image)
 PUBLIC = {"search", "profile", "request", "drift"} | {n for n, (svc, path, _, _) in READS.items() if svc in ("searchapi", "trust", "monolith") and "{me}" not in path}
 NEXT_STEP = {1: "check the input; run the raw `request` command to inspect a response", 2: "fix the arguments: milanuncios COMMAND --help", 3: LOGIN_STEP,
              4: "retry once later if it was a read; a write is never retried", 5: "wait for the cool-down (doctor shows it), then ONE read; never loop"}
