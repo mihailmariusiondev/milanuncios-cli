@@ -262,10 +262,32 @@ def test_write_takes_a_fresh_bearer_before_it_is_sent(cli):
     session.bearer_exp = cli.time.time() + 5  # about to lapse
     cli.DRY = False
     renewed = []
-    cli.refresh_session = lambda s: renewed.append(1) or s.hdr.update({"X-Adevinta-Bearer": "fresh"}) or True
+    cli.refresh_session = lambda s: renewed.append(1) or s.hdr.update({"X-Adevinta-Bearer": "fresh"}) or setattr(s, "bearer_exp", cli.time.time() + 30) or True
     cli.reply = lambda *_: Resp(200, {})
     cli.gw(session, "POST", "personalisation", "/v1/users/1000001/favorites", write=True)
     assert renewed == [1] and len(cli.calls) == 1
+
+
+def test_bearer_that_lapses_in_the_pacing_queue_is_renewed_before_it_is_sent(cli, monkeypatch):
+    """The 30 s bearer expired while the request waited behind other processes: Milanuncios answers 401 to it, so it is never sent."""
+    session = cli.web_session()
+    session.bearer_exp = cli.time.time() + 30
+    session.hdr["X-Adevinta-Bearer"] = "old"
+    queue = []
+    real_pace = cli.pace
+
+    @contextmanager
+    def slow_pace(**kw):
+        with real_pace(**kw):
+            if not queue: queue.append(1); session.bearer_exp = cli.time.time() - 1  # the first wait outlasts the bearer
+            yield
+    cli.pace = slow_pace
+    cli.refresh_session = lambda s: s.hdr.update({"X-Adevinta-Bearer": "fresh"}) or setattr(s, "bearer_exp", cli.time.time() + 30) or True
+    sent = []
+    cli.reply = lambda *_: Resp(200, {"sessionToken": "synthetic"})
+    monkeypatch.setattr(requests.Session, "request", lambda self, method, url, **kw: sent.append(kw["headers"]["X-Adevinta-Bearer"]) or Resp(200, {"sessionToken": "synthetic"}))
+    assert cli.gw(session, "POST", "contact", "/v1/chat/session-token", json={"userId": "1000001"}) == {"sessionToken": "synthetic"}
+    assert sent == ["fresh"]  # the lapsed bearer never went out
 
 
 def test_write_401_never_renews_or_resends(cli):

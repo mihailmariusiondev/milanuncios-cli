@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix chat reads failing with HTTP 401 on `contact` `session-token`: the 30 s bearer could lapse while the request waited in the shared pacing queue behind other runs (the gateway answers an expired one with 401, and the single 401 renewal queued again behind the same runs). A request now checks the bearer once it holds its slot and, when it has lapsed, renews and queues again (3 times) instead of sending it.
 - Cap the page walks of one run at 20 pages: the ad lookup by uuid or title (`iter_ads`) and the chat lookup by name (`resolve`, `all_channels`) stop with exit 4 and a `next_step` naming the id to pass. A chat id is still queried directly. Page sizes unchanged (no capture records the web's).
 - A mistyped command or flag is a usage envelope (exit 2) that names the bad word and puts the corrected full command in `next_step` (`Did you mean \`milanuncios doctor --live\`?`), else the `--help` to run.
 

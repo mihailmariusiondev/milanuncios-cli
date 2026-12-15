@@ -468,10 +468,25 @@ def imperva(r):
     return "html" in r.headers.get("content-type", "") and "Pardon Our Interruption" in r.text[:3000]
 
 
+class StaleBearer(Exception):
+    """The bearer lapsed while this request queued for its slot; send() renews it and queues again."""
+
+
 def send(s, method, url, **kw):
+    """The bearer lives ~30 s and the pacing queue (15-20 s per process ahead of us) can outlast it: an expired one is refused with 401 and the
+    single 401 renewal queues again behind the same processes. So renew and rejoin the queue up to 3 times, then send whatever we hold."""
+    for _ in range(3):
+        try: return _send(s, method, url, **kw)
+        except StaleBearer:
+            if not refresh_session(s): break
+            kw["headers"] = {**kw.get("headers", {}), "X-Adevinta-Bearer": s.hdr["X-Adevinta-Bearer"]}
+    return _send(s, method, url, stale_ok=True, **kw)
+
+
+def _send(s, method, url, **kw):
     """Paced request. 403/429/captcha -> STOP (exit 5, never retried). Non-2xx -> CliError. Writes are only printed under --dry-run when `write=True`.
     Only GETs follow redirects: a 307/308 would replay a write's method and body outside this gate."""
-    write = kw.pop("write", False); raw = kw.pop("raw", False); redirects = kw.pop("redirects", method == "GET"); renewed = kw.pop("renewed", False); botchecked = kw.pop("botchecked", False)
+    write = kw.pop("write", False); raw = kw.pop("raw", False); redirects = kw.pop("redirects", method == "GET"); renewed = kw.pop("renewed", False); botchecked = kw.pop("botchecked", False); stale_ok = kw.pop("stale_ok", False)
     again = False
     if write and DRY:  # the whole request: query kept, body untruncated, form fields and file names shown
         body = kw["json"] if "json" in kw else {**(kw.get("data") or {}), **{k: v[0] for k, v in (kw.get("files") or {}).items()}} or ""
@@ -485,6 +500,7 @@ def send(s, method, url, **kw):
     if renewable and expires is not None and expires <= time.time() + (25 if hasattr(s, "bearer_exp") else 60) and refresh_session(s):
         kw["headers"] = {**kw.get("headers", {}), "X-Adevinta-Bearer": s.hdr["X-Adevinta-Bearer"]}
     with pace():
+        if renewable and not stale_ok and getattr(s, "bearer_exp", 1e18) <= time.time() + 5: raise StaleBearer  # lapsed in the queue: nothing was sent
         if write: STAGES.append(stage := {"request": what, "landed": None})
         try:
             r = s.request(method, url, timeout=30, allow_redirects=method == "GET" and redirects, **kw)
