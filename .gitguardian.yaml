@@ -1,0 +1,7 @@
+secret:
+  ignored_matches:
+  - match: 1cf2d6a9635d5c4e315ced60ee6d823c236f9619135fbda13fb0a42819d2a3d4
+    name: cookie name ma_uid listed in doctor's credential_names (a name, not a value)
+  - match: de7c26385b2e7faf382d02c1f3f696cae1e0ea99ed16324304b0f1ac9113cf0b
+    name: synthetic test value "from-env" in tests/test_login.py
+version: 2

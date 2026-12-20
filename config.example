@@ -1,0 +1,6 @@
+# Copy to ${XDG_CONFIG_HOME:-$HOME/.config}/milanuncios-cli/config.
+# Credentials never go here: MILANUNCIOS_EMAIL / MILANUNCIOS_PASSWORD come from the environment or the file MILANUNCIOS_ENV_FILE names.
+# The Chrome profile below is read from disk once, to start the session.
+MILANUNCIOS_CHROME_PROFILE="~/.config/google-chrome"
+# MILANUNCIOS_USER_AGENT=  # default: the user's own Chrome, from its profile
+MILANUNCIOS_STATE="~/.local/state/milanuncios"

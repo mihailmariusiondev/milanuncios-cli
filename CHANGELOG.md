@@ -1,0 +1,50 @@
+# Changelog
+
+## Unreleased
+
+- Live requests are refused outside a mise install (`cli-session`'s installed-copy check runs in the request pacer, which every network call goes through). New dependency `cli-session`.
+
+- Fix chat reads failing with HTTP 401 on `contact` `session-token`: the 30 s bearer could lapse while the request waited in the shared pacing queue behind other runs (the gateway answers an expired one with 401, and the single 401 renewal queued again behind the same runs). A request now checks the bearer once it holds its slot and, when it has lapsed, renews and queues again (3 times) instead of sending it.
+- Cap the page walks of one run at 20 pages: the ad lookup by uuid or title (`iter_ads`) and the chat lookup by name (`resolve`, `all_channels`) stop with exit 4 and a `next_step` naming the id to pass. A chat id is still queried directly. Page sizes unchanged (no capture records the web's).
+- A mistyped command or flag is a usage envelope (exit 2) that names the bad word and puts the corrected full command in `next_step` (`Did you mean \`milanuncios doctor --live\`?`), else the `--help` to run.
+
+- Chat: `block USER_ID`, `unblock USER_ID` and `blocked` (the web chat menu's block, through Stream Chat; the list is read back after a write), and `reply CHAT [TEXT] --attach FILE` (one jpg, png, gif or pdf, the types the web composer accepts).
+- Add the routes the current web bundle calls and the inventory lacked: the reservation status of an ad (two routes), an ad's tracking data, the car makes dictionary, the SEO search-url variants and the v2 saved-search update (`milanuncios api --help`). `docs/COVERAGE.md` lists every site feature against its command.
+- A login answered 401 (wrong password, `login-blocked` or no reason) exits 3 with the gateway's reason and stops further logins of that account for an hour (`login-halt-<account>` in the state dir); other accounts and reads with a live session go on. «Wrong password» is said only when the gateway names invalid credentials.
+- A named account (`MILANUNCIOS_ACCOUNT`) never takes its login from the user's Chrome: without its own jar it logs in with its password, and a renewal never copies Chrome's login into a jar without one. Before, its first run copied the user's Chrome login into its jar.
+- A refused session (interruption page) is re-copied once from the user's Chrome profile files, with one repeat of the read and no cool-down when the profile holds a newer one (`MILANUNCIOS_USER_AGENT` overrides the User-Agent header).
+- Log in over plain HTTP with the email and password (`POST /v4/auth/token`, grant `password`), keep the session in the CLI's own cookie jar and log in again when the refresh cookie dies. `listing create` and `listing options` no longer drive Chrome: the CDP transport (`publish_runtime.py`, `MILANUNCIOS_CDP_PORT`) is removed. The Chrome profile is read from disk once, to start the session.
+- Add `listing create --location TEXT` for an account without ads.
+- Account reads renew in `--confirm` runs too.
+- Generate the command inventory from CLI help and add an example configuration.
+- Use fictional ad and chat fixtures.
+
+- Renew the session over HTTP (refresh cookie to a short-lived bearer) for account reads and `doctor --live`, with no Chrome tab; retry a rejected read once after a successful renewal.
+- Include the drifting field in selftest failures and warn about missing or empty optional response fields.
+
+- Added offline and live `selftest`. Chat reads look up existing channels through the filtered channel list.
+- Validate JSON on task reads and report missing required fields as `drift`. Use the task schema to distinguish missing required fields from optional search snapshot keys.
+
+- Keyword alerts require `search-save TEXT --category ID`. Use `--province ID` as an additional location filter.
+- Show the publisher and transaction type in the offline listing creation preview, and show the image IDs and sort positions in photo previews.
+- Allow at least 15 seconds between Milanuncios CLI requests.
+
+- Breaking: removed seven internal commands: `authentication-auth-token-post`, `authentication-tmx-session-id-generate-post`, `auto-logins-post`, `classifieds-maps-signature-put`, `searchapi-banners-fotocasa`, `searchapi-search-tracking` and `trust-token-post`.
+- Breaking: use `listing delete`, `listing options`, `listing photos`, `listing photo-add`, `listing photo-delete`, `listing unreserve` and `listing reserve` in place of `ad-delete`, `create-options`, `media`, `photo-add`, `photo-delete`, `release` and `reserve`. Use `contact-classifieds-phone` in place of the fixture-derived `contact-classifieds-phone-get`.
+- Breaking: `email-verify` takes a JSON object containing the token through `--data-stdin`. The positional token was visible to other local processes.
+- Kept working seller aliases `ads`, `pause`, `activate`, `ad-edit` and `ad-create` out of advanced help. Added a command audit and updated offline drift to check nested commands.
+
+- `listing stats AD_ID`: the ad's visit statistics (views, favourites, shares) from the web's stats route; read once live to confirm it takes the legacy id.
+- `listing renew AD_ID`: the web's «renovar» (POST products v3/classifieds/{id}/renew, no body); preview unless `--confirm`, never executed.
+- `listing show` no longer repeats the photos: they are in `ad.media.images` (the extra `/media` request and the `media` key are gone).
+
+## 2.2.0 (2026-11-29)
+
+- Task layer as the front door: `milanuncios --help` lists only task commands grouped by job, with the same names as wallapop-cli where the job is the same.
+- New task commands: `inbox [--unread]` (chats plus the unread total), `item AD_ID` (public ad detail), `listings` (same as `ads`), `deliveries [--buyer]`, and the `listing` group (`show`, `photos`, `edit`, `pause`, `resume`, `reserve`, `unreserve`, `delete`, `photo-add`, `photo-delete`, `options`, `create`).
+- Advanced layer: `milanuncios api --help` lists every endpoint command; `milanuncios api NAME` runs one. Every old command name still works at the top level.
+- MIT licence, security policy.
+
+## 2.1.0 (2026-11-28)
+
+- Family contract: JSON envelope v2, documented exit table, every write previews unless `--confirm`, 5-10 s shared pacing and cool-down on 403/429/captcha, offline `doctor` and `drift`, packaging and offline test suite.

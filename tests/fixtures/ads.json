@@ -1,0 +1,22 @@
+{
+  "ads": [
+    {
+      "id": "fixture-owned-ad",
+      "legacyId": 910030001,
+      "title": "Bicicleta ficticia Alfa",
+      "price": 83,
+      "status": "ACTIVE",
+      "reservedStatus": "NOT_RESERVED",
+      "expiresAt": "2031-06-02T08:30:00Z",
+      "media": {
+        "images": [
+          {
+            "id": "fixture-photo-alfa",
+            "sorting": 0
+          }
+        ]
+      },
+      "category": 1
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "ads": [
+    {
+      "id": "990000001",
+      "title": "Bicicleta ficticia Beta",
+      "price": {
+        "cash": {
+          "value": 83
+        }
+      },
+      "location": {
+        "city": {
+          "name": "Villa Ejemplo"
+        }
+      },
+      "authorId": "fixture-seller",
+      "authorName": "Vendedora ficticia",
+      "type": "supply",
+      "url": "/fixture-bicicleta.htm",
+      "publicationDate": "2031-05-01T10:00:00Z"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "totalHits": {
+      "value": 1
+    }
+  }
+}
