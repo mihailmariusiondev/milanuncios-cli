@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fix writes answered with HTTP 200 and a page (interruption, captcha, maintenance): `contact` and `listing renew`, like every write, said ok. They are `write_unverified` now.
+- Exit 6 (was 4, or 5 after a captcha page) for `write_unverified`, a write that was sent and may have landed. `error.write_happened` stays `null`.
+
 - Live requests are refused outside a mise install (`cli-session`'s installed-copy check runs in the request pacer, which every network call goes through). New dependency `cli-session`.
 
 - Fix chat reads failing with HTTP 401 on `contact` `session-token`: the 30 s bearer could lapse while the request waited in the shared pacing queue behind other runs (the gateway answers an expired one with 401, and the single 401 renewal queued again behind the same runs). A request now checks the bearer once it holds its slot and, when it has lapsed, renews and queues again (3 times) instead of sending it.

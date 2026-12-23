@@ -131,7 +131,7 @@ def test_offline_doctor_without_chrome_reports_missing_login(cli, capsys, monkey
     cli.chrome_cookies = lambda: {}
     code, env = run(cli, capsys, monkeypatch, "doctor", "--json")
     assert code == 0 and env["outcome"] == "ok" and env["data"]["next_step"] and env["schema_version"] == 2 and cli.calls == []
-    assert set(env["data"]["exit_codes"]) == {"0", "1", "2", "3", "4", "5"}
+    assert set(env["data"]["exit_codes"]) == {"0", "1", "2", "3", "4", "5", "6"}
 
 
 def test_doctor_live_healthy_makes_one_request_without_redirect(cli, capsys, monkeypatch):

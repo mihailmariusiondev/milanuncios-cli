@@ -64,8 +64,43 @@ def test_write_that_may_have_landed_is_unverified_never_ok(cli, capsys, monkeypa
         return Resp(503)
     cli.reply = reply
     code, env = run(cli, capsys, monkeypatch, "--json", "listing", "pause", "123", "--confirm")
-    assert (code, env["ok"], env["outcome"], env["error"]["write_happened"]) == (4, False, "write_unverified", None)
+    assert (code, env["ok"], env["outcome"], env["error"]["write_happened"]) == (6, False, "write_unverified", None)
     assert [method for method, _ in cli.calls].count("PUT") == 1  # sent once, never retried
+
+
+def page(text, status=200, ctype="text/html"):
+    r = Resp(status, headers={"content-type": ctype})
+    r.text, r.content = text, text.encode()
+    r.json = lambda: (_ for _ in ()).throw(ValueError("not json"))
+    return r
+
+
+@pytest.mark.parametrize("argv", [["contact", "555", "hola, sigue disponible?"], ["listing", "renew", "123"]])
+@pytest.mark.parametrize("answer", ["interruption", "captcha", "maintenance", "timeout", "503"])
+def test_contact_and_renew_without_a_clear_answer_are_unconfirmed(cli, capsys, monkeypatch, argv, answer):
+    """A bot wall or an error page with HTTP 200 counted as a completed write."""
+    import requests
+    answers = {"interruption": page("<html><title>x</title><body>Pardon Our Interruption</body></html>"), "captcha": page("<title>captcha</title>"),
+               "maintenance": page("<html>mantenimiento</html>"), "503": Resp(503)}
+
+    def reply(method, url):
+        if method == "POST" and answer == "timeout":
+            raise requests.Timeout()
+        return answers[answer] if method == "POST" else Resp()
+    cli.reply = reply
+    code, env = run(cli, capsys, monkeypatch, "--json", *argv, "--confirm")
+    assert (code, env["exit_code"], env["ok"], env["outcome"], env["error"]["write_happened"]) == (6, 6, False, "write_unverified", None)
+    assert not env["error"]["retryable"] and env["error"]["next_step"].startswith("not confirmed")
+    assert [method for method, _ in cli.calls].count("POST") == 1
+    assert (cli.halt_until() > cli.time.time()) == (answer == "captcha")  # the captcha's cool-down is still stored
+
+
+@pytest.mark.parametrize("argv", [["contact", "555", "hola, sigue disponible?"], ["listing", "renew", "123"]])
+@pytest.mark.parametrize("answer", ["json", "empty"])
+def test_contact_and_renew_answered_by_the_api_are_ok(cli, capsys, monkeypatch, argv, answer):
+    cli.reply = lambda method, url: Resp(body={"id": "x"}) if answer == "json" else page("", 204, "")
+    code, env = run(cli, capsys, monkeypatch, "--json", *argv, "--confirm")
+    assert (code, env["ok"], cli.write_happened()) == (0, True, True)
 
 
 def chrome_with(cli, **cookies):

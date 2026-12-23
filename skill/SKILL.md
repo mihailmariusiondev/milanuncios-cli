@@ -33,7 +33,7 @@ Use the installed `milanuncios` command. `milanuncios --help` lists the task com
 ## Writes are previews until `--confirm`
 
 - Every write prints its method, full URL (query included) and whole body and sends nothing (session headers are added only when executing; secrets show as `[REDACTED]`) (`outcome: "preview"`, `data.requests[]`), without touching the network; a partial id or title shows as `<legacy-id-of:KEY>` and resolves only when executing. Show the user the preview; add `--confirm` only for a change they approved for that exact content (`reply`, `mark-read`, `delete-message` and `listing delete` included). Flags are never abbreviated. Secret-looking keys or bearer values in `--data`/`--param`/`--target`/`--attr` are refused (exit 2): pipe the body with `--data-stdin`.
-- A write is never retried: on exit 4 with `outcome: "write_unverified"` (`error.write_happened: null`) read the ad or chat back first; `error.writes[]` lists each request and whether it landed.
+- A write is never retried: on exit 6 with `outcome: "write_unverified"` (`error.write_happened: null`) read the ad or chat back first; `error.writes[]` lists each request and whether it landed.
 - `listing resume` (`activate`) and `listing create --confirm` (`ad-create`) publish publicly: only on the user's yes. Never mass-publish. Check `milanuncios listings` before repeating any create.
 
 ```bash
@@ -47,7 +47,7 @@ milanuncios --json listing pause 910030001    # fictional ID, preview only
 ## Traps
 
 - Pipes: `set -o pipefail` first, or the exit code you see is the pipe's, not the CLI's. Never `| head -c N` on JSON (it cuts the envelope mid-object): use `--json | jq '...'` or the limit flag (`-n N`).
-- Exit codes: 0 ok or preview, 1 local failure, 2 usage (fix the arguments), 3 not logged in or session expired, 4 upstream failed or response drift (`write_unverified`: a write may have landed, read it back, never resend), 5 blocked or cool-down (stop and report, never loop). Read `ok`, `outcome`, `exit_code` and the `next_step` hint of the JSON envelope, not the message text.
+- Exit codes: 0 ok or preview, 1 local failure, 2 usage (fix the arguments), 3 not logged in or session expired, 4 upstream failed or response drift, 5 blocked or cool-down (stop and report, never loop), 6 `write_unverified` (a write may have landed: read it back, never resend). Read `ok`, `outcome`, `exit_code` and the `next_step` hint of the JSON envelope, not the message text.
 - Flags: `milanuncios --json search bicicleta --max-price 100 -n 10`; `--order date|relevance`; chat and reply take the id as a positional (`milanuncios --json chat CONVERSATION -n 20`); the page flag is `--page P`.
 - Lookups by title or chat name walk at most 20 pages per run, then exit 4 with the exact id to pass: prefer the legacy id of an ad and the conversation id of a chat; never loop a live command.
 - My ads are `milanuncios --json listings` (there is no `listing list`). Every write is a preview until `--confirm` (spelled in full; abbreviations are rejected).

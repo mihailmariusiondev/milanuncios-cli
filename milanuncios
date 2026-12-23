@@ -66,7 +66,8 @@ ENV_FILE = os.path.expanduser(setting("MILANUNCIOS_ENV_FILE"))  # optional KEY=V
 
 
 EXITS = {0: "ok or offline preview", 1: "local failure (bad local input, unexpected response shape)", 2: "usage", 3: "authentication: not logged in or session expired",
-         4: "response drift, upstream unavailable or rejected, or a write that may have landed (write_unverified: read it back, never retry)", 5: "STOP: HTTP 403/429 or captcha; cool-down stored, every later command halts"}
+         4: "response drift, upstream unavailable or rejected", 5: "STOP: HTTP 403/429 or captcha; cool-down stored, every later command halts",
+         6: "a write that may have landed (write_unverified: read it back, never retry)"}
 SLUG = {1: "local_error", 2: "usage", 3: "auth", 4: "upstream_error", 5: "halted"}
 
 
@@ -467,6 +468,13 @@ def validate_read(url, data):
 READ_SCHEMAS = json.loads((Path(__file__).resolve().parent / "docs" / "read-schemas.json").read_text())
 
 
+def answered(r):
+    """The gateway answers a write with JSON or an empty body. Anything else with a 2xx (interruption, captcha or maintenance page) proves nothing."""
+    try: r.content and r.json()
+    except ValueError: return False
+    return True
+
+
 def imperva(r):
     return "html" in r.headers.get("content-type", "") and "Pardon Our Interruption" in r.text[:3000]
 
@@ -509,7 +517,7 @@ def _send(s, method, url, **kw):
             r = s.request(method, url, timeout=30, allow_redirects=method == "GET" and redirects, **kw)
         except requests.RequestException as e:
             raise CliError(f"{what}: network error ({type(e).__name__})" + ("; the write may have landed" if write else ""), 4)
-        if write and 200 <= r.status_code < 300: stage["landed"] = True
+        if write and 200 <= r.status_code < 300 and answered(r): stage["landed"] = True
         elif write and 400 <= r.status_code < 500 and r.status_code != 408: stage["landed"] = False  # rejected: nothing changed
         if r.status_code in (403, 429) or captcha(r):
             again = not write and not botchecked and imperva(r) and recopy(s, ("reese84",))  # a stale session: the user's Chrome's newer one, one repeat, no cool-down
@@ -535,7 +543,9 @@ def _send(s, method, url, **kw):
         raise CliError(f"{what}: HTTP {r.status_code} {redact_body(r.text, 200)}", 4, r.status_code)
     if raw: return r
     try: data = r.json() if r.content else {}
-    except ValueError: data = {"_text": redact_body(r.text, 500)}
+    except ValueError:
+        if write: raise CliError(f"{what}: HTTP {r.status_code} with a page instead of the API's answer; the write may have landed", 4, r.status_code)
+        data = {"_text": redact_body(r.text, 500)}
     if not write: validate_read(url, data)
     return data
 
@@ -1742,10 +1752,11 @@ NEXT_STEP = {1: "check the input; run the raw `request` command to inspect a res
 def fail(e):
     if e.code == 5 and time.time() >= halt_until(): halt(3600)  # a STOP raised without a stored cool-down gets one
     wrote = write_happened()
+    if wrote is None: e.code, e.hint = 6, "not confirmed: read the ad or chat back before repeating anything, the write may have landed"
     if JSON:
-        code = "write_unverified" if e.code == 4 and wrote is None else e.outcome or SLUG.get(e.code, "error")
+        code = "write_unverified" if wrote is None else e.outcome or SLUG.get(e.code, "error")
         emit(ok=False, outcome=code, exit_code=e.code, error={"code": code, "message": redact_text(str(e)), "retryable": code == "upstream_error" and not STAGES and (e.http is None or e.http >= 500 or e.http == 408), "write_happened": wrote, "writes": STAGES or None,
-                                                             "next_step": "read the ad or chat back to see whether the write landed before anything else" if wrote is None else e.hint or NEXT_STEP.get(e.code),
+                                                             "next_step": e.hint or NEXT_STEP.get(e.code),
                                                              "http": e.http, "hint": e.hint})
     else: print(redact_text(f"error: {e}") + (f"\nhint: {e.hint}" if e.hint else ""), file=sys.stderr)
     return e.code
