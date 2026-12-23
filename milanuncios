@@ -79,9 +79,9 @@ class CliError(Exception):
 
 
 def write_happened():
-    """True if any write landed, None if one may have landed, False if none did. A later rejection never hides an earlier landed write."""
+    """None if any write may have landed (whatever landed before it), else True if one landed, else False. A later rejection never hides an earlier landed write."""
     states = [x["landed"] for x in STAGES]
-    return True if True in states else None if None in states else False
+    return None if None in states else True in states
 
 
 def halt_until():

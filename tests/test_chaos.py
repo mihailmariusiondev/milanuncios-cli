@@ -103,6 +103,23 @@ def test_contact_and_renew_answered_by_the_api_are_ok(cli, capsys, monkeypatch, 
     assert (code, env["ok"], cli.write_happened()) == (0, True, True)
 
 
+def test_an_unclear_message_is_not_hidden_by_the_attachment_that_landed(cli, capsys, monkeypatch, tmp_path):
+    photo = tmp_path / "a.jpg"; photo.write_bytes(b"\xff\xd8\xff")
+    chats = fixture("channels.json")
+    chats["channels"][0]["channel"]["config"] = {"max_message_length": 500}
+
+    def reply(method, url):
+        if url.endswith("/session-token"): return Resp(body={"sessionToken": "synthetic"})
+        if url.endswith("/image"): return Resp(body={"file": "https://example.invalid/a.jpg"})
+        if url.endswith("/message"): return Resp(503)
+        return Resp(body=chats if url.endswith("/channels") else chats["channels"][0])
+    cli.reply = reply
+    key = chats["channels"][0]["channel"]["id"]
+    code, env = run(cli, capsys, monkeypatch, "--json", "reply", key, "hola", "--attach", str(photo), "--confirm")
+    assert [w["landed"] for w in env["error"]["writes"] or []] == [True, None], env
+    assert (code, env["outcome"]) == (6, "write_unverified") and env["error"]["write_happened"] is None
+
+
 def chrome_with(cli, **cookies):
     cli.chrome_cookies = lambda: {k: types.SimpleNamespace(value=v, expires=None) for k, v in {**SESSION, **cookies}.items()}
 

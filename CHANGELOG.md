@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An unclear last write is `write_unverified` even when an earlier one landed (`reply --attach`, `listing create`).
 - Fix writes answered with HTTP 200 and a page (interruption, captcha, maintenance): `contact` and `listing renew`, like every write, said ok. They are `write_unverified` now.
 - Exit 6 (was 4, or 5 after a captcha page) for `write_unverified`, a write that was sent and may have landed. `error.write_happened` stays `null`.
 
