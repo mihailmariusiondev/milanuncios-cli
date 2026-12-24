@@ -333,6 +333,30 @@ def test_network_error_next_step_and_retry(cli, capsys, monkeypatch):
     assert env["data"][0]["url"] == "https://www.milanuncios.com/fixture-bicicleta.htm"
 
 
+def test_every_list_says_whether_it_was_cut(cli, capsys, monkeypatch):
+    cut = lambda env: (env["truncated"], env["next_cursor"])
+    ads = [{"id": f"u{i}", "title": "t", "status": "ACTIVE"} for i in range(2)]
+    cli.reply = lambda *_: Resp(body={"ads": ads})
+    env = run(cli, capsys, monkeypatch, "--json", "ads", "-n", "2", "--cursor", "3")[1]
+    assert cut(env) == (True, 4) and env["next_page"] == 4 and "page=3" in cli.calls[-1][1]
+    assert cut(run(cli, capsys, monkeypatch, "--json", "ads", "-n", "3")[1]) == (False, None)
+    assert cut(run(cli, capsys, monkeypatch, "--json", "favorites")[1]) == (False, None)
+    search = fixture("search.json")
+    for total, want in ((61, (True, 2)), (30, (False, None))):
+        search["pagination"]["totalHits"]["value"] = total
+        cli.reply = lambda *_: Resp(body=search)
+        assert cut(run(cli, capsys, monkeypatch, "--json", "search")[1]) == want
+    chats = fixture("channels.json")
+    cli.reply = lambda _, url: Resp(body={"sessionToken": "synthetic"} if url.endswith("/session-token") else chats)
+    n = len(chats["channels"])
+    env = run(cli, capsys, monkeypatch, "--json", "inbox", "-n", str(n))[1]
+    assert cut(env["data"]) == (True, 2) and env["next_page"] == 2
+    assert cut(run(cli, capsys, monkeypatch, "--json", "inbox", "-n", str(n + 1))[1]["data"]) == (False, None)
+    key, m = chats["channels"][0]["channel"]["id"], len(chats["channels"][0]["messages"])
+    assert cut(run(cli, capsys, monkeypatch, "--json", "chat", key, "-n", str(m))[1]["data"]) == (True, None)
+    assert cut(run(cli, capsys, monkeypatch, "--json", "chat", key, "-n", str(m + 1))[1]["data"]) == (False, None)
+
+
 def test_explicit_preview_overrides_execute_flag(cli, capsys, monkeypatch):
     code, env = run(cli, capsys, monkeypatch, "--json", "--confirm", "favorite", "123",
                     "--dry-run")

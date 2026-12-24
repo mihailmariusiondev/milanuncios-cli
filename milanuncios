@@ -4,7 +4,7 @@
 # dependencies = ["requests==2.34.2", "yt-dlp==2026.11.23"]
 # ///
 """Milanuncios client for agents: the web app's own gateways + Stream Chat (logged-in session, no browser). Paced like a person. Run `milanuncios COMMAND --help`; coverage table in COVERAGE.md."""
-import argparse, base64, difflib, fcntl, hashlib, io, json, math, mimetypes, os, random, re, shlex, subprocess, sys, time, urllib.parse, uuid
+import argparse, base64, fcntl, hashlib, io, json, math, mimetypes, os, random, re, shlex, subprocess, sys, time, urllib.parse, uuid
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +12,7 @@ from datetime import datetime
 from email.utils import parsedate_to_datetime
 import requests
 from cli_session import require_installed
+from cli_session.cli import hint
 
 CONFIG_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "milanuncios-cli/config")
 
@@ -67,7 +68,7 @@ ENV_FILE = os.path.expanduser(setting("MILANUNCIOS_ENV_FILE"))  # optional KEY=V
 
 EXITS = {0: "ok or offline preview", 1: "local failure (bad local input, unexpected response shape)", 2: "usage", 3: "authentication: not logged in or session expired",
          4: "response drift, upstream unavailable or rejected", 5: "STOP: HTTP 403/429 or captcha; cool-down stored, every later command halts",
-         6: "a write that may have landed (write_unverified: read it back, never retry)"}
+         6: "a write that may have landed (unconfirmed: read it back, never retry)"}
 SLUG = {1: "local_error", 2: "usage", 3: "auth", 4: "upstream_error", 5: "halted"}
 
 
@@ -221,8 +222,9 @@ def emit(**body):
 
 
 def out(data, lines=None, **extra):
-    """--json: {"schema_version":2,"ok":true,"outcome":"ok|preview","exit_code":0,"data":..,"error":null,"next_page":..}; text mode: the human lines."""
+    """--json: {"schema_version":2,"ok":true,"outcome":"ok|preview","exit_code":0,"data":..,"error":null}; text mode: the human lines. A list also gets `truncated` and `next_cursor` (the page --cursor takes) beside `data` (CONTRACT rule 8)."""
     data = redact(data)
+    if isinstance(data, list): extra = {"truncated": extra.get("next_page") is not None, "next_cursor": extra.get("next_page"), **extra}
     if DRIFT_WARNINGS: extra["warnings"] = DRIFT_WARNINGS.copy()
     if JSON: emit(data=data, **extra)
     else: print("\n".join(redact_text(l) for l in lines) if lines is not None else json.dumps(data, ensure_ascii=False, indent=1))
@@ -518,7 +520,7 @@ def _send(s, method, url, **kw):
         except requests.RequestException as e:
             raise CliError(f"{what}: network error ({type(e).__name__})" + ("; the write may have landed" if write else ""), 4)
         if write and 200 <= r.status_code < 300 and answered(r): stage["landed"] = True
-        elif write and 400 <= r.status_code < 500 and r.status_code != 408: stage["landed"] = False  # rejected: nothing changed
+        elif write and 400 <= r.status_code < 500 and r.status_code not in (403, 408, 429) and not captcha(r): stage["landed"] = False  # rejected: nothing changed; a block may follow an applied write
         if r.status_code in (403, 429) or captcha(r):
             again = not write and not botchecked and imperva(r) and recopy(s, ("reese84",))  # a stale session: the user's Chrome's newer one, one repeat, no cool-down
         if again: pass
@@ -1180,8 +1182,9 @@ def inbox_task(s, args):
     """Task: one inbox page with the unread total; --unread keeps only chats with unread messages."""
     st = stream_session(s); rows = chat_rows(st, inbox(st, args.limit, False, (args.page - 1) * args.limit))
     shown = [r for r in rows if r["unread"] or not args.unread]
-    out({"unread": sum(r["unread"] for r in rows), "chats": shown}, [f"{'*' if r['unread'] else ' '} {r['id']}  {r['last_at']}  {r['with'][:18]:<18} | {r['ad'][:40]:<40} | {r['last_from']}: {r['last'][:60]!r}" for r in shown]
-        + [f"{sum(r['unread'] for r in rows)} unread messages, {len(shown)} chats shown (page {args.page})"], next_page=args.page + 1 if len(rows) >= args.limit else None)
+    more = args.page + 1 if len(rows) >= args.limit else None
+    out({"unread": sum(r["unread"] for r in rows), "chats": shown, "truncated": more is not None, "next_cursor": more}, [f"{'*' if r['unread'] else ' '} {r['id']}  {r['last_at']}  {r['with'][:18]:<18} | {r['ad'][:40]:<40} | {r['last_from']}: {r['last'][:60]!r}" for r in shown]
+        + [f"{sum(r['unread'] for r in rows)} unread messages, {len(shown)} chats shown (page {args.page})"], next_page=more)
 
 
 def chat_rows(st, channels):
@@ -1200,7 +1203,7 @@ def chat(s, args):
     st = stream_session(s)
     cid = resolve(st, args.id, args.hidden); c = fetch(st, cid, args.limit)
     rows = rows_of(st, c); title = c["channel"]["extra_data"].get("name")
-    out({"id": cid, "with": other(st, c), "ad": title, "messages": rows}, [f"{other(st, c)} | {title} | {cid}"] + [f"{r['at']}  {r['from']}: {r['text']}" for r in rows])
+    out({"id": cid, "with": other(st, c), "ad": title, "messages": rows, "truncated": len(c["messages"]) >= args.limit, "next_cursor": None}, [f"{other(st, c)} | {title} | {cid}"] + [f"{r['at']}  {r['from']}: {r['text']}" for r in rows])
 
 
 ATTACH_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".pdf": "application/pdf"}  # the web chat's acceptedFiles (Messaging chunk)
@@ -1494,37 +1497,14 @@ class Parser(argparse.ArgumentParser):
     def __init__(self, *a, **k):
         super().__init__(*a, **{"allow_abbrev": False, **k})  # `--conf` must not mean --confirm: an approval hook can then match the full flag
 
-    def error(self, message): raise CliError(f"usage: {message.split(' (choose from')[0]}", 2, hint=usage_hint(p, ARGV, message))
+    def error(self, message): raise CliError(f"usage: {message.split(' (choose from')[0]}", 2, hint=hint(p, ARGV, message))
 
 
 ARGV = []  # the arguments being parsed: a usage error's hint quotes them with the typo fixed
 
 
-def usage_hint(parser, argv, message):
-    """hint of an argparse error: the full corrected command when a valid word is close to the bad one, else the --help to run.
-    Same function as cli_session.cli.hint (copied, not imported: it stays one stdlib function). shortcut: reads argparse's private _actions."""
-    sub, path = parser, [parser.prog]
-    for tok in argv:
-        for a in sub._actions:
-            if isinstance(a, argparse._SubParsersAction) and tok in a.choices:
-                sub = a.choices[tok]
-                path.append(tok)
-                break
-    bad = re.match(r"unrecognized arguments: (\S+)", message) or re.search(r"invalid choice: '([^']*)'", message)
-    if bad:
-        word = bad[1].split("=")[0]
-        if word.startswith("-"):
-            pool = [s for a in sub._actions for s in a.option_strings]
-        else:
-            pool = re.sub(r"['\"]", "", (re.search(r"choose from (.*)\)", message) or [None, ""])[1]).split(", ")
-        close = difflib.get_close_matches(word, pool, 1, 0.6)
-        if close:
-            return "Did you mean `%s`?" % shlex.join([parser.prog] + [close[0] + t[len(word):] if t.split("=")[0] == word else t for t in argv])
-    return f"Run `{' '.join(path)} --help`."
-
-
-p = Parser(prog="milanuncios", formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__, epilog="Exit codes: " + "; ".join(f"{k} {v}" for k, v in EXITS.items()) + ". Every write previews offline unless --confirm (abbreviated flags are rejected). Pagination: -n/--limit N, --page P.")
-p.add_argument("--json", action="store_true", help='machine output: {"schema_version":2,"ok":true,"outcome":"ok|preview","exit_code":0,"data":..,"error":null}; errors {"ok":false,"outcome":SLUG,"exit_code":N,"data":null,"error":{code:SLUG,message,retryable,write_happened,writes,next_step,http,hint}}; accepted before or after the command')
+p = Parser(prog="milanuncios", formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__, epilog="Exit codes: " + "; ".join(f"{k} {v}" for k, v in EXITS.items()) + ". Every write previews offline unless --confirm (abbreviated flags are rejected). Pagination: -n/--limit N, --page P (= --cursor, next_cursor of the previous page).")
+p.add_argument("--json", action="store_true", help='machine output: {"schema_version":2,"ok":true,"outcome":"ok|preview","exit_code":0,"data":..,"error":null}, and "truncated" and "next_cursor" with a list; errors {"ok":false,"outcome":SLUG,"exit_code":N,"data":null,"error":{code:SLUG,message,retryable,write_happened,writes,next_step,http,hint}}; accepted before or after the command')
 p.add_argument("--confirm", action="store_true", help="execute writes; without it every write only previews (method, URL, body)")
 p.add_argument("--dry-run", action="store_true", help="explicit preview (the default); wins over --confirm")
 p.add_argument("--version", action="version", version=VERSION)
@@ -1553,7 +1533,7 @@ def bounded(top):
 
 
 def paged(q, limit=30):
-    q.add_argument("-n", "--limit", type=bounded(50), default=limit, help=f"rows per page (1-50, default {limit})"); q.add_argument("--page", type=bounded(10000), default=1)
+    q.add_argument("-n", "--limit", type=bounded(50), default=limit, help=f"rows per page (1-50, default {limit})"); q.add_argument("--page", "--cursor", type=bounded(10000), default=1)
     return q
 
 
@@ -1563,7 +1543,7 @@ q = add("drift", drift, "offline reference check; --live: web bundle vs the last
 add("me", me, "my profile, ad counts and balance")
 add("profile", profile, "any user's public profile").add_argument("id")
 q = add("request", request, "raw GET on a gateway service"); q.add_argument("service"); q.add_argument("path")
-q = add("search", search, "search all of Milanuncios (pages of 30, --page P)"); q.add_argument("--page", type=bounded(10000), default=1); q.add_argument("text", nargs="?", default="")
+q = add("search", search, "search all of Milanuncios (pages of 30, --page P)"); q.add_argument("--page", "--cursor", type=bounded(10000), default=1); q.add_argument("text", nargs="?", default="")
 q.add_argument("--order", default="date", choices=["date", "relevance"]); q.add_argument("--min-price", type=int); q.add_argument("--max-price", type=int)
 q.add_argument("--category", type=int); q.add_argument("--province", type=int); q.add_argument("--shippable", action="store_true"); q.add_argument("--param", action="append", default=[], help="extra KEY=VALUE query param")
 for _n in ("ads", "listings"):  # listings: the family's task name (wallapop-cli), same command
@@ -1752,10 +1732,10 @@ NEXT_STEP = {1: "check the input; run the raw `request` command to inspect a res
 def fail(e):
     if e.code == 5 and time.time() >= halt_until(): halt(3600)  # a STOP raised without a stored cool-down gets one
     wrote = write_happened()
-    if wrote is None: e.code, e.hint = 6, "not confirmed: read the ad or chat back before repeating anything, the write may have landed"
+    if wrote is None: e.code, e.hint = 6, "not confirmed, the write may have landed: " + ("wait for the cool-down (`milanuncios doctor` shows it), then " if e.code == 5 else "") + "read it back (`milanuncios listing show ID` or `milanuncios chat ID`) before repeating anything"
     if JSON:
-        code = "write_unverified" if wrote is None else e.outcome or SLUG.get(e.code, "error")
-        emit(ok=False, outcome=code, exit_code=e.code, error={"code": code, "message": redact_text(str(e)), "retryable": code == "upstream_error" and not STAGES and (e.http is None or e.http >= 500 or e.http == 408), "write_happened": wrote, "writes": STAGES or None,
+        code = "upstream" if wrote is None else e.outcome or SLUG.get(e.code, "error")
+        emit(ok=False, outcome="unconfirmed" if wrote is None else code, exit_code=e.code, error={"code": code, "message": redact_text(str(e)), "retryable": code == "upstream_error" and not STAGES and (e.http is None or e.http >= 500 or e.http == 408), "write_happened": "unknown" if wrote is None else wrote, "writes": STAGES or None,
                                                              "next_step": e.hint or NEXT_STEP.get(e.code),
                                                              "http": e.http, "hint": e.hint})
     else: print(redact_text(f"error: {e}") + (f"\nhint: {e.hint}" if e.hint else ""), file=sys.stderr)

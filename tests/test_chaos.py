@@ -1,4 +1,4 @@
-"""Chaos matrix: every failure mode ends in its documented exit code (3 auth, 4 upstream/drift/unverified, 5 STOP), never in a false ok.
+"""Chaos matrix: every failure mode ends in its documented exit code (3 auth, 4 upstream/drift, 5 STOP), never in a false ok.
 Rows that already live elsewhere: no session (test_cli::test_auth_error_without_session), 403/429/captcha stop and next-read block
 (test_tasks::test_stop_tells_agent_to_wait_and_blocks_the_next_read), network down (test_network_error_next_step_and_retry), required-field
 drift (test_required_fields_fail_at_their_path), 401 renewal (test_401_read_renews_once)."""
@@ -53,7 +53,7 @@ def test_html_instead_of_json_is_never_ok(cli, capsys, monkeypatch):
 
 
 @pytest.mark.parametrize("failure", ["503", "timeout"])
-def test_write_that_may_have_landed_is_unverified_never_ok(cli, capsys, monkeypatch, failure):
+def test_write_that_may_have_landed_is_unconfirmed_never_ok(cli, capsys, monkeypatch, failure):
     import requests
 
     def reply(method, url):
@@ -64,7 +64,7 @@ def test_write_that_may_have_landed_is_unverified_never_ok(cli, capsys, monkeypa
         return Resp(503)
     cli.reply = reply
     code, env = run(cli, capsys, monkeypatch, "--json", "listing", "pause", "123", "--confirm")
-    assert (code, env["ok"], env["outcome"], env["error"]["write_happened"]) == (6, False, "write_unverified", None)
+    assert (code, env["ok"], env["outcome"], env["error"]["write_happened"]) == (6, False, "unconfirmed", "unknown")
     assert [method for method, _ in cli.calls].count("PUT") == 1  # sent once, never retried
 
 
@@ -89,10 +89,24 @@ def test_contact_and_renew_without_a_clear_answer_are_unconfirmed(cli, capsys, m
         return answers[answer] if method == "POST" else Resp()
     cli.reply = reply
     code, env = run(cli, capsys, monkeypatch, "--json", *argv, "--confirm")
-    assert (code, env["exit_code"], env["ok"], env["outcome"], env["error"]["write_happened"]) == (6, 6, False, "write_unverified", None)
+    assert (code, env["exit_code"], env["ok"], env["outcome"], env["error"]["write_happened"]) == (6, 6, False, "unconfirmed", "unknown")
     assert not env["error"]["retryable"] and env["error"]["next_step"].startswith("not confirmed")
     assert [method for method, _ in cli.calls].count("POST") == 1
     assert (cli.halt_until() > cli.time.time()) == (answer == "captcha")  # the captcha's cool-down is still stored
+
+
+@pytest.mark.parametrize("answer", ["403", "429", "captcha-405"])
+def test_a_write_the_site_blocks_is_unconfirmed_and_stores_the_cool_down(cli, capsys, monkeypatch, answer):
+    """A 403 has come back for a change that was applied."""
+    answers = {"403": Resp(403), "429": Resp(429), "captcha-405": page("<title>captcha</title>", 405)}
+    cli.reply = lambda method, url: answers[answer] if method == "POST" else Resp()
+    code, env = run(cli, capsys, monkeypatch, "--json", "listing", "renew", "123", "--confirm")
+    error = env["error"]
+    assert (code, env["outcome"], error["code"], error["write_happened"], error["retryable"]) == (6, "unconfirmed", "upstream", "unknown", False)
+    assert "cool-down" in error["next_step"] and "milanuncios listing show ID" in error["next_step"]
+    sent = len(cli.calls)
+    code, env = run(cli, capsys, monkeypatch, "--json", "listing", "renew", "123", "--confirm")
+    assert (code, env["error"]["write_happened"], len(cli.calls)) == (5, False, sent)  # the cool-down was already running: nothing was sent
 
 
 @pytest.mark.parametrize("argv", [["contact", "555", "hola, sigue disponible?"], ["listing", "renew", "123"]])
@@ -117,7 +131,7 @@ def test_an_unclear_message_is_not_hidden_by_the_attachment_that_landed(cli, cap
     key = chats["channels"][0]["channel"]["id"]
     code, env = run(cli, capsys, monkeypatch, "--json", "reply", key, "hola", "--attach", str(photo), "--confirm")
     assert [w["landed"] for w in env["error"]["writes"] or []] == [True, None], env
-    assert (code, env["outcome"]) == (6, "write_unverified") and env["error"]["write_happened"] is None
+    assert (code, env["outcome"]) == (6, "unconfirmed") and env["error"]["write_happened"] == "unknown"
 
 
 def chrome_with(cli, **cookies):

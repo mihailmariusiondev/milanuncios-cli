@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A write answered with HTTP 403, 429 or a captcha page is exit 6 (it was exit 5, `write_happened: false`): the change may have been applied. The cool-down is still stored, and one that was already running stays exit 5 (nothing was sent).
+- Exit 6 is `outcome: "unconfirmed"`, `error.code: "upstream"`, `write_happened: "unknown"` (they were `write_unverified`, `write_unverified` and `null`).
+- Every list has `truncated` and `next_cursor` beside `data` (`next_page` stays); `inbox` and `chat` carry them inside it. `--cursor` is `--page`.
+- `cli-session` pin moved: a usage error suggests a word only when it is one slip away.
 - An unclear last write is `write_unverified` even when an earlier one landed (`reply --attach`, `listing create`).
 - Fix writes answered with HTTP 200 and a page (interruption, captcha, maintenance): `contact` and `listing renew`, like every write, said ok. They are `write_unverified` now.
 - Exit 6 (was 4, or 5 after a captcha page) for `write_unverified`, a write that was sent and may have landed. `error.write_happened` stays `null`.
