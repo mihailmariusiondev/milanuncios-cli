@@ -380,6 +380,35 @@ def test_chat_write_previews_show_wire_fields(cli, capsys, monkeypatch):
     assert env["data"]["requests"][0]["body"] == {}
 
 
+def test_a_photo_is_not_an_empty_message_and_words_are_not_censored(cli, capsys, monkeypatch):
+    channels = fixture("channels.json")
+    channel = channels["channels"][0]
+    first = channel["messages"][0]
+    photo = {**first, "id": "photo-message", "text": "", "attachments": [{"type": "image", "image_url": "https://example.invalid/p.jpg"}]}
+    channel["messages"] = [{**first, "text": "la micro sd card: 128GB?"}, photo]
+    monkeypatch.setattr("requests.Session.request", lambda session, method, url, **kw: Resp(body={"sessionToken": "synthetic"} if url.endswith("/session-token") else channels))
+    code, env = run(cli, capsys, monkeypatch, "--json", "chat", channel["channel"]["id"])
+    words, image = env["data"]["messages"]
+    assert code == 0 and words["text"] == "la micro sd card: 128GB?" and "attachments" not in words
+    assert image["attachments"] == [{"type": "image", "url": "https://example.invalid/p.jpg", "name": None}]
+    code, env = run(cli, capsys, monkeypatch, "--json", "inbox")
+    assert code == 0 and env["data"]["chats"][0]["last"] == "[image]"
+    assert cli.redact({"token": "abc", "url": "https://x.invalid/?token=abc"}) == {"token": "[REDACTED]", "url": "https://x.invalid/?token=[REDACTED]"}
+
+
+def test_an_exact_id_stops_reading_at_its_page(cli, capsys, monkeypatch):
+    ads, calls = fixture("ads.json"), []
+
+    def wire(method, url):
+        calls.append((method, url))
+        return Resp(body={"ads": []} if any(m == "DELETE" for m, _ in calls) else ads)
+
+    cli.reply = wire
+    code, env = run(cli, capsys, monkeypatch, "--json", "listing", "delete", "910030001", "--confirm")
+    assert code == 0 and [m for m, _ in calls if m != "POST"] == ["GET", "DELETE", "GET"]
+    assert all("status=ACTIVE" in url for m, url in calls if m == "GET")
+
+
 def test_delete_readback_failure_does_not_claim_success(cli, capsys, monkeypatch):
     ads = fixture("ads.json")
     deleted = []

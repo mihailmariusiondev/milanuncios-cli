@@ -209,9 +209,12 @@ def redact_body(text, limit=None):
     return text[:limit] if limit else text
 
 
+PROSE = {"text", "last", "title", "description", "with", "ad"}  # what people wrote: "card: 128GB" is no secret there
+
+
 def redact(value):
     """Redact credential/payment/session fields recursively in everything the CLI prints, without changing the request that is sent."""
-    if isinstance(value, dict): return {k: "[REDACTED]" if SECRET.search(str(k)) else redact(v) for k, v in value.items()}
+    if isinstance(value, dict): return {k: "[REDACTED]" if SECRET.search(str(k)) else JWT.sub("[REDACTED]", v) if k in PROSE and isinstance(v, str) else redact(v) for k, v in value.items()}
     if isinstance(value, list): return [redact(v) for v in value]
     if isinstance(value, str): return redact_text(value)
     return value
@@ -227,7 +230,7 @@ def out(data, lines=None, **extra):
     if isinstance(data, list): extra = {"truncated": extra.get("next_page") is not None, "next_cursor": extra.get("next_page"), **extra}
     if DRIFT_WARNINGS: extra["warnings"] = DRIFT_WARNINGS.copy()
     if JSON: emit(data=data, **extra)
-    else: print("\n".join(redact_text(l) for l in lines) if lines is not None else json.dumps(data, ensure_ascii=False, indent=1))
+    else: print("\n".join(JWT.sub("[REDACTED]", l) for l in lines) if lines is not None else json.dumps(data, ensure_ascii=False, indent=1))
     if not JSON:
         for warning in DRIFT_WARNINGS:
             print(f"warning: {warning}", file=sys.stderr)
@@ -794,7 +797,12 @@ def blocked_categories(s, args):
 
 def own_ad(s, key, rows=None):
     """Full row of one of my ads (any status, every page): exact legacy id / uuid first, else a UNIQUE part of the title. Ambiguous or missing -> usage error, never a guess."""
-    key = str(key); rows = list(iter_ads(s)) if rows is None else rows
+    key = str(key)
+    if rows is None:
+        rows = []
+        for a in iter_ads(s):
+            if key in (a["id"], str(a.get("legacyId"))): return a  # each further page is 15-20 s more
+            rows.append(a)
     exact = [a for a in rows if key in (a["id"], str(a.get("legacyId")))]  # a just-created ad has no legacyId yet (the old KeyError)
     hits = exact or ([a for a in rows if key.lower() in a["title"].lower()] if not key.isdigit() else [])
     if len(hits) != 1:
@@ -1006,7 +1014,7 @@ def ad_delete(s, args):
         preview(f"DELETE {GWS['classifieds']}/api/v1/classifieds/{args.id if str(args.id).isdigit() else later(args.id)}?reason={args.reason}"); return done("")
     row = own_ad(s, args.id)
     gw(s, "DELETE", "classifieds", f"/api/v1/classifieds/{lid_of(row)}?reason={args.reason}", write=True)
-    if any(ad["id"] == row["id"] for ad in iter_ads(s)):
+    if any(ad["id"] == row["id"] for ad in iter_ads(s, ("PENDING" if row["status"].startswith("PENDING") else row["status"],))):
         raise CliError(f"delete returned 2xx but ad {row.get('legacyId')} is still listed", 4)
     done(f"ad-delete {row.get('legacyId')}: ok", id=row["id"])
 
@@ -1134,9 +1142,19 @@ def other(st, ch):
     return next((m["user"].get("name") or m["user_id"] for m in ch["members"] if m["user_id"] != st.uid), "?")
 
 
+def attached(m):
+    """Type and address of what a message carries: a photo with no words read as an empty message."""
+    return [{"type": a.get("type"), "url": a.get("image_url") or a.get("asset_url") or a.get("thumb_url"), "name": a.get("title") or a.get("fallback")} for a in m.get("attachments") or [] if isinstance(a, dict)]
+
+
+def words(m):
+    """The text, else a marker per attachment: [image]."""
+    return m.get("text") or " ".join(f"[{a['type']}]" for a in attached(m))
+
+
 def rows_of(st, ch, pending=False):
     """Messages of a fetched channel; pending=True: the ones only their sender sees until the chat's moderation releases them."""
-    return [{"id": m["id"], "at": when(m["created_at"]), "from": "me" if m["user"]["id"] == st.uid else (m["user"].get("name") or m["user"]["id"]), "text": m.get("text", "")} for m in ([p["message"] for p in ch.get("pending_messages") or []] if pending else ch["messages"]) if m.get("type") == "regular"]
+    return [{"id": m["id"], "at": when(m["created_at"]), "from": "me" if m["user"]["id"] == st.uid else (m["user"].get("name") or m["user"]["id"]), "text": m.get("text", ""), **({"attachments": attached(m)} if attached(m) else {})} for m in ([p["message"] for p in ch.get("pending_messages") or []] if pending else ch["messages"]) if m.get("type") == "regular"]
 
 
 def all_channels(st, hidden=False, page=50):
@@ -1196,7 +1214,7 @@ def chat_rows(st, channels):
         reads = c.get("read")
         unread = next((r.get("unread_messages", 0) for r in reads if r["user"]["id"] == st.uid), 0) if isinstance(reads, list) else 0
         rows.append({"id": c["channel"]["id"], "with": other(st, c), "ad": c["channel"]["extra_data"].get("name", ""), "unread": unread, "last_at": when(last["created_at"]) if last else "",
-                     "last_from": "me" if last and last["user"]["id"] == st.uid else other(st, c), "last": last.get("text", ""), "last_id": last.get("id", "")})  # last_id: stable message id (last_at is minute-truncated)
+                     "last_from": "me" if last and last["user"]["id"] == st.uid else other(st, c), "last": words(last), "last_id": last.get("id", "")})  # last_id: stable message id (last_at is minute-truncated)
     return rows
 
 
@@ -1205,7 +1223,7 @@ def chat(s, args):
     cid = resolve(st, args.id, args.hidden); ask = min(args.limit + 1, 300); c = fetch(st, cid, ask)  # one more than shown tells a cut chat from one that ends here
     more = len(c["messages"]) >= ask; c["messages"] = c["messages"][-args.limit:]
     rows = rows_of(st, c); title = c["channel"]["extra_data"].get("name")
-    out({"id": cid, "with": other(st, c), "ad": title, "messages": rows, "truncated": more, "next_cursor": None}, [f"{other(st, c)} | {title} | {cid}"] + [f"{r['at']}  {r['from']}: {r['text']}" for r in rows])
+    out({"id": cid, "with": other(st, c), "ad": title, "messages": rows, "truncated": more, "next_cursor": None}, [f"{other(st, c)} | {title} | {cid}"] + [f"{r['at']}  {r['from']}: {r['text']}" + "".join(f"  [{a['type']}] {a['url']}" for a in r.get("attachments", [])) for r in rows])
 
 
 ATTACH_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".pdf": "application/pdf"}  # the web chat's acceptedFiles (Messaging chunk)

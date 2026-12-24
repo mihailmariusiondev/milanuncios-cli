@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A message that only carries a photo or a file shows it: `attachments` (type, url, name) in `chat`, `[image]` as `last` in `inbox` and `chats`. It read as an empty message.
+- Messages, titles and descriptions are printed as written: "card: 128GB" came out as "card: [REDACTED]". Tokens and session values stay hidden.
+- `listing show`, `edit`, `delete`, `photo-add` and `photo-delete` with an exact id stop at the page that has the ad, and the read-back after a delete reads only that status: up to four paced requests less.
+
 - A write answered with HTTP 403, 429 or a captcha page is exit 6 (it was exit 5, `write_happened: false`): the change may have been applied. The cool-down is still stored, and one that was already running stays exit 5 (nothing was sent).
 - A change the site accepted but the read-back does not show, or a read-back that fails or is blocked, is exit 6 (it was 4, 5 or even 2): pause, edit, delete, photos, `reply`, `block`, `listing create`, `favorites-clear`. So is an HTTP 200 whose JSON carries an error, and whatever stops the command once a write left (a bug, Ctrl+C, SIGTERM). The interrupts print the JSON envelope too (exit 1 when nothing was written).
 - `ads -n N` (first page) and `chat -n N` ask for one row more, so a list that ends exactly at N is not `truncated`.
