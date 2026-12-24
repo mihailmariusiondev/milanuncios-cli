@@ -4,6 +4,7 @@ Rows that already live elsewhere: no session (test_cli::test_auth_error_without_
 drift (test_required_fields_fail_at_their_path), 401 renewal (test_401_read_renews_once)."""
 import json
 import os
+import signal
 import time
 import types
 
@@ -115,6 +116,51 @@ def test_contact_and_renew_answered_by_the_api_are_ok(cli, capsys, monkeypatch, 
     cli.reply = lambda method, url: Resp(body={"id": "x"}) if answer == "json" else page("", 204, "")
     code, env = run(cli, capsys, monkeypatch, "--json", *argv, "--confirm")
     assert (code, env["ok"], cli.write_happened()) == (0, True, True)
+
+
+@pytest.mark.parametrize("stop", ["bug", "interrupt", "sigterm"])
+def test_whatever_stops_the_command_once_the_write_left_is_unconfirmed(cli, capsys, monkeypatch, stop):
+    def reply(method, url):
+        if stop == "sigterm": os.kill(os.getpid(), signal.SIGTERM)
+        raise ZeroDivisionError if stop == "bug" else KeyboardInterrupt
+    cli.reply = reply
+    old = signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(RuntimeError("nobody turned SIGTERM into an envelope")))
+    try:
+        code, env = run(cli, capsys, monkeypatch, "--json", "listing", "renew", "123", "--confirm")
+        assert (code, env["outcome"], env["error"]["write_happened"], len(cli.calls)) == (6, "unconfirmed", "unknown", 1), env
+        cli.STAGES.clear()  # a new process: the same stop in a read wrote nothing
+        code, env = run(cli, capsys, monkeypatch, "--json", "ads-count")
+        assert (code, env["outcome"], env["error"]["write_happened"]) == (1, "local_error", False)
+    finally:
+        signal.signal(signal.SIGTERM, old)
+
+
+@pytest.mark.parametrize("answer", [Resp(200, {"errors": [{"code": "x"}]}), Resp(302), Resp(200, {}, {"content-type": "application/captcha+json"})])
+def test_only_the_expected_answer_counts_as_done(cli, capsys, monkeypatch, answer):
+    cli.reply = lambda *_: answer
+    code, env = run(cli, capsys, monkeypatch, "--json", "listing", "renew", "123", "--confirm")
+    assert (code, env["outcome"], env["error"]["writes"][0]["landed"]) == (6, "unconfirmed", None)
+    assert "milanuncios listings" in env["error"]["next_step"]
+
+
+@pytest.mark.parametrize("argv", [["listing", "pause", "910030001"], ["listing", "edit", "910030001", "--price", "7"], ["listing", "delete", "910030001"]])
+@pytest.mark.parametrize("after", ["unchanged", "gone", "blocked"])
+def test_a_change_accepted_but_not_shown_is_unconfirmed(cli, capsys, monkeypatch, argv, after):
+    if (argv[1], after) == ("delete", "gone"): return  # that is the success
+    ads, wrote = fixture("ads.json"), []
+    ads["ads"][0].update(location={"locality": {"id": 1}, "province": {"id": 1}}, description="d", price=5, category=507)
+
+    def reply(method, url):
+        if method != "GET":
+            wrote.append(method)
+            return Resp()
+        if wrote and after == "blocked": return Resp(403)
+        return Resp(body={"ads": []} if "status=ACTIVE" not in url or wrote and after == "gone" else ads)
+    cli.reply = reply
+    code, env = run(cli, capsys, monkeypatch, "--json", *argv, "--confirm")
+    error = env["error"]
+    assert (code, env["outcome"], error["code"], error["write_happened"], error["retryable"], len(wrote)) == (6, "unconfirmed", "upstream", "unknown", False, 1)
+    assert "milanuncios listing show ID" in error["next_step"] and ("cool-down" in error["next_step"]) == (after == "blocked")
 
 
 def test_an_unclear_message_is_not_hidden_by_the_attachment_that_landed(cli, capsys, monkeypatch, tmp_path):

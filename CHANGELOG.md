@@ -3,6 +3,8 @@
 ## Unreleased
 
 - A write answered with HTTP 403, 429 or a captcha page is exit 6 (it was exit 5, `write_happened: false`): the change may have been applied. The cool-down is still stored, and one that was already running stays exit 5 (nothing was sent).
+- A change the site accepted but the read-back does not show, or a read-back that fails or is blocked, is exit 6 (it was 4, 5 or even 2): pause, edit, delete, photos, `reply`, `block`, `listing create`, `favorites-clear`. So is an HTTP 200 whose JSON carries an error, and whatever stops the command once a write left (a bug, Ctrl+C, SIGTERM). The interrupts print the JSON envelope too (exit 1 when nothing was written).
+- `ads -n N` (first page) and `chat -n N` ask for one row more, so a list that ends exactly at N is not `truncated`.
 - Exit 6 is `outcome: "unconfirmed"`, `error.code: "upstream"`, `write_happened: "unknown"` (they were `write_unverified`, `write_unverified` and `null`).
 - Every list has `truncated` and `next_cursor` beside `data` (`next_page` stays); `inbox` and `chat` carry them inside it. `--cursor` is `--page`.
 - `cli-session` pin moved: a usage error suggests a word only when it is one slip away.

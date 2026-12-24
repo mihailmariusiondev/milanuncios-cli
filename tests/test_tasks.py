@@ -119,7 +119,7 @@ def test_chat_queries_an_existing_channel_without_watching_or_read_receipt(cli, 
     for body in bodies:
         assert body["filter_conditions"]["cid"] == {"$eq": "messaging:synthetic-existing-channel"}
         assert body["watch"] is False and body["presence"] is False
-    assert bodies[-1]["message_limit"] == 3
+    assert bodies[-1]["message_limit"] == 4  # one more than shown: is the chat cut?
 
 
 @pytest.mark.parametrize(("fixture_name", "command", "path"), [
@@ -339,7 +339,9 @@ def test_every_list_says_whether_it_was_cut(cli, capsys, monkeypatch):
     cli.reply = lambda *_: Resp(body={"ads": ads})
     env = run(cli, capsys, monkeypatch, "--json", "ads", "-n", "2", "--cursor", "3")[1]
     assert cut(env) == (True, 4) and env["next_page"] == 4 and "page=3" in cli.calls[-1][1]
-    assert cut(run(cli, capsys, monkeypatch, "--json", "ads", "-n", "3")[1]) == (False, None)
+    assert cut(run(cli, capsys, monkeypatch, "--json", "ads", "-n", "2")[1]) == (False, None) and "resultsPerPage=3" in cli.calls[-1][1]  # ends exactly at the limit
+    env = run(cli, capsys, monkeypatch, "--json", "ads", "-n", "1")[1]
+    assert cut(env) == (True, 2) and [a["id"] for a in env["data"]] == ["u0"]
     assert cut(run(cli, capsys, monkeypatch, "--json", "favorites")[1]) == (False, None)
     search = fixture("search.json")
     for total, want in ((61, (True, 2)), (30, (False, None))):
@@ -352,9 +354,12 @@ def test_every_list_says_whether_it_was_cut(cli, capsys, monkeypatch):
     env = run(cli, capsys, monkeypatch, "--json", "inbox", "-n", str(n))[1]
     assert cut(env["data"]) == (True, 2) and env["next_page"] == 2
     assert cut(run(cli, capsys, monkeypatch, "--json", "inbox", "-n", str(n + 1))[1]["data"]) == (False, None)
-    key, m = chats["channels"][0]["channel"]["id"], len(chats["channels"][0]["messages"])
-    assert cut(run(cli, capsys, monkeypatch, "--json", "chat", key, "-n", str(m))[1]["data"]) == (True, None)
-    assert cut(run(cli, capsys, monkeypatch, "--json", "chat", key, "-n", str(m + 1))[1]["data"]) == (False, None)
+    channel = chats["channels"][0]
+    first = channel["messages"][0]
+    channel["messages"] = [{**first, "id": "older"}, {**first, "id": "newer"}]
+    env = run(cli, capsys, monkeypatch, "--json", "chat", channel["channel"]["id"], "-n", "1")[1]
+    assert cut(env["data"]) == (True, None) and [m["id"] for m in env["data"]["messages"]] == ["newer"]
+    assert cut(run(cli, capsys, monkeypatch, "--json", "chat", channel["channel"]["id"], "-n", "2")[1]["data"]) == (False, None)
 
 
 def test_explicit_preview_overrides_execute_flag(cli, capsys, monkeypatch):
@@ -390,8 +395,8 @@ def test_delete_readback_failure_does_not_claim_success(cli, capsys, monkeypatch
     cli.reply = wire
     code, env = run(cli, capsys, monkeypatch, "--json", "listing", "delete", "910030001",
                     "--confirm")
-    assert len(deleted) == 1 and (code, env["outcome"]) == (4, "upstream_error")
-    assert env["error"]["write_happened"] is True and not env["error"]["retryable"]
+    assert len(deleted) == 1 and (code, env["outcome"]) == (6, "unconfirmed")
+    assert env["error"]["write_happened"] == "unknown" and not env["error"]["retryable"]
 
 
 def test_live_drift_uses_the_task_schema_for_sparse_search_results(cli, capsys, monkeypatch):
@@ -498,7 +503,7 @@ def test_block_is_read_back_and_a_silent_failure_is_reported(cli, capsys, monkey
     code, env = run(cli, capsys, monkeypatch, "--json", "--confirm", "unblock", "700123456")
     assert (code, env["outcome"]) == (0, "ok") and blocked == []
     code, env = run(cli, capsys, monkeypatch, "--json", "--confirm", "block", "999")
-    assert code == 4 and "blocked list does not show it" in env["error"]["message"]
+    assert code == 6 and "blocked list does not show it" in env["error"]["message"]
 
 
 def test_reply_with_attachment_uploads_first_and_sends_the_url(cli, capsys, monkeypatch, tmp_path):

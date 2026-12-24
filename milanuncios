@@ -4,7 +4,7 @@
 # dependencies = ["requests==2.34.2", "yt-dlp==2026.11.23"]
 # ///
 """Milanuncios client for agents: the web app's own gateways + Stream Chat (logged-in session, no browser). Paced like a person. Run `milanuncios COMMAND --help`; coverage table in COVERAGE.md."""
-import argparse, base64, fcntl, hashlib, io, json, math, mimetypes, os, random, re, shlex, subprocess, sys, time, urllib.parse, uuid
+import argparse, base64, fcntl, hashlib, io, json, math, mimetypes, os, random, re, shlex, signal, subprocess, sys, time, urllib.parse, uuid
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -471,10 +471,10 @@ READ_SCHEMAS = json.loads((Path(__file__).resolve().parent / "docs" / "read-sche
 
 
 def answered(r):
-    """The gateway answers a write with JSON or an empty body. Anything else with a 2xx (interruption, captcha or maintenance page) proves nothing."""
-    try: r.content and r.json()
+    """The gateway answers a write with JSON or an empty body. Anything else with a 2xx (interruption, captcha or maintenance page, JSON that carries an error) proves nothing."""
+    try: body = r.json() if r.content else None
     except ValueError: return False
-    return True
+    return not captcha(r) and not (isinstance(body, dict) and (body.get("error") or body.get("errors")))
 
 
 def imperva(r):
@@ -543,10 +543,10 @@ def _send(s, method, url, **kw):
         raise error
     if not 200 <= r.status_code < 300:
         raise CliError(f"{what}: HTTP {r.status_code} {redact_body(r.text, 200)}", 4, r.status_code)
+    if write and not answered(r): raise CliError(f"{what}: HTTP {r.status_code} without the API's answer {redact_body(r.text, 200)}; the write may have landed", 4, r.status_code)
     if raw: return r
     try: data = r.json() if r.content else {}
     except ValueError:
-        if write: raise CliError(f"{what}: HTTP {r.status_code} with a page instead of the API's answer; the write may have landed", 4, r.status_code)
         data = {"_text": redact_body(r.text, 500)}
     if not write: validate_read(url, data)
     return data
@@ -695,9 +695,10 @@ def search(s, args):
 
 
 def ads(s, args):
-    d = gw(s, "GET", "classifieds", f"/v3/users/{s.uid}/classifieds?" + urllib.parse.urlencode({"page": args.page, "resultsPerPage": args.limit, "status": args.status, **({"keyword": args.keyword} if args.keyword else {})}))["ads"]
-    rows = [{"id": a["id"], "legacy_id": a.get("legacyId"), "title": a["title"], "price": a.get("price"), "status": a["status"], "reserved": a.get("reservedStatus"), "expires": a.get("expiresAt"), "photos": len(a.get("media", {}).get("images", [])), "category": a.get("category")} for a in d]
-    out(rows, [f"{r['legacy_id']} {r['status']:<7} {r['price']}  {r['title']}  [{r['reserved']}]\n      uuid {r['id']}  photos {r['photos']}  expires {r['expires']}" for r in rows] + [f"{len(rows)} ads ({args.status})"], next_page=args.page + 1 if len(rows) >= args.limit else None)
+    per = min(args.limit + 1, 50) if args.page == 1 else args.limit  # on the first page one ad more than shown tells a cut list from one that ends here
+    d = gw(s, "GET", "classifieds", f"/v3/users/{s.uid}/classifieds?" + urllib.parse.urlencode({"page": args.page, "resultsPerPage": per, "status": args.status, **({"keyword": args.keyword} if args.keyword else {})}))["ads"]
+    rows = [{"id": a["id"], "legacy_id": a.get("legacyId"), "title": a["title"], "price": a.get("price"), "status": a["status"], "reserved": a.get("reservedStatus"), "expires": a.get("expiresAt"), "photos": len(a.get("media", {}).get("images", [])), "category": a.get("category")} for a in d[:args.limit]]
+    out(rows, [f"{r['legacy_id']} {r['status']:<7} {r['price']}  {r['title']}  [{r['reserved']}]\n      uuid {r['id']}  photos {r['photos']}  expires {r['expires']}" for r in rows] + [f"{len(rows)} ads ({args.status})"], next_page=args.page + 1 if len(d) >= per else None)
 
 
 def ads_count(s, args):
@@ -991,7 +992,7 @@ def ad_create(s, args):
             raise CliError(f"created {ad_id} / {lid}, but public URL was not verified; inspect before retrying", 4)
         record.update(state="verified", url=url, photos=len(got)); save()
         out({**record, "evidence": str(result_path)})
-    except Exception as error:
+    except (Exception, KeyboardInterrupt) as error:
         record.update(error=redact_text(str(error))); save()
         raise
 
@@ -1201,9 +1202,10 @@ def chat_rows(st, channels):
 
 def chat(s, args):
     st = stream_session(s)
-    cid = resolve(st, args.id, args.hidden); c = fetch(st, cid, args.limit)
+    cid = resolve(st, args.id, args.hidden); ask = min(args.limit + 1, 300); c = fetch(st, cid, ask)  # one more than shown tells a cut chat from one that ends here
+    more = len(c["messages"]) >= ask; c["messages"] = c["messages"][-args.limit:]
     rows = rows_of(st, c); title = c["channel"]["extra_data"].get("name")
-    out({"id": cid, "with": other(st, c), "ad": title, "messages": rows, "truncated": len(c["messages"]) >= args.limit, "next_cursor": None}, [f"{other(st, c)} | {title} | {cid}"] + [f"{r['at']}  {r['from']}: {r['text']}" for r in rows])
+    out({"id": cid, "with": other(st, c), "ad": title, "messages": rows, "truncated": more, "next_cursor": None}, [f"{other(st, c)} | {title} | {cid}"] + [f"{r['at']}  {r['from']}: {r['text']}" for r in rows])
 
 
 ATTACH_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".pdf": "application/pdf"}  # the web chat's acceptedFiles (Messaging chunk)
@@ -1732,7 +1734,8 @@ NEXT_STEP = {1: "check the input; run the raw `request` command to inspect a res
 def fail(e):
     if e.code == 5 and time.time() >= halt_until(): halt(3600)  # a STOP raised without a stored cool-down gets one
     wrote = write_happened()
-    if wrote is None: e.code, e.hint = 6, "not confirmed, the write may have landed: " + ("wait for the cool-down (`milanuncios doctor` shows it), then " if e.code == 5 else "") + "read it back (`milanuncios listing show ID` or `milanuncios chat ID`) before repeating anything"
+    if STAGES and STAGES[-1]["landed"]: wrote = None  # the last write was accepted and then something failed: the read-back does not show it
+    if wrote is None: e.code, e.hint = 6, "not confirmed, the write may have landed: " + ("wait for the cool-down (`milanuncios doctor` shows it), then " if e.code == 5 else "") + "read it back (`milanuncios listing show ID`, `milanuncios listings` after a create, or `milanuncios chat ID`) before repeating anything"
     if JSON:
         code = "upstream" if wrote is None else e.outcome or SLUG.get(e.code, "error")
         emit(ok=False, outcome="unconfirmed" if wrote is None else code, exit_code=e.code, error={"code": code, "message": redact_text(str(e)), "retryable": code == "upstream_error" and not STAGES and (e.http is None or e.http >= 500 or e.http == 408), "write_happened": "unknown" if wrote is None else wrote, "writes": STAGES or None,
@@ -1744,6 +1747,7 @@ def fail(e):
 
 def main():
     global DRY, JSON, ACTIVE_COMMAND
+    signal.signal(signal.SIGTERM, signal.default_int_handler)  # a stopped write still gets its envelope
     DRIFT_WARNINGS.clear()
     STAGES.clear()
     PREVIEWS.clear()
@@ -1775,6 +1779,8 @@ def main():
         return fail(CliError(f"network error: {type(e).__name__}", 4))
     except (KeyError, ValueError, TypeError) as e:
         return fail(CliError(f"unexpected response shape or input ({type(e).__name__}: {e})", 1, hint="run with the raw `request` command to inspect"))
+    except KeyboardInterrupt:
+        return fail(CliError("interrupted", 1, hint="run the command again"))
     except Exception as e:  # no raw traceback: its message can carry a response body
         return fail(CliError(f"{type(e).__name__}: {e}", 1))
 
