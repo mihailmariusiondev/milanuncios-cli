@@ -201,7 +201,6 @@ Ad ids: `ads` shows the uuid and the legacy id; management commands take the leg
 `milanuncios selftest` checks diagnostics, drift references and offline previews. `milanuncios selftest --live` checks the read tasks, discovers IDs from search, your listings and inbox, and uses the shared request clock. It stops probing on a service block and returns a nonzero exit when any check fails. Use `--json` for per-command results (`data.checks` on success, `checks` alongside the failure envelope).
 - `uv run --with requests --with yt-dlp python tools/probe-contracts.py ./milanuncios > docs/contracts.tsv` : the requests every hand-written command really sends (what `docs/inventory.tsv` trusts).
 - `uv run --with requests --with yt-dlp python tools/probe-contracts.py ./milanuncios --secrets` : leak test, exit 1 if a synthetic token/password reaches any output, preview or error (dry-run and live, HTTP 200 and 500, text and `--json`).
-- `uv run --with requests --with yt-dlp python tools/test-contract.py` (envelope, abbreviated flags rejected, network-free previews, cool-down, write stages, redirects): offline contract tests.
 
 ## Publish one ad
 

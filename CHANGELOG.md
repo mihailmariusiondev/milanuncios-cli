@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `search`, `profile` and `drift --live` leave the login out, so they send no token renewal first: one paced request less.
 - `search --page P` reads page P: the site ignores the `page` it was sent and answered page 1 to every page. `--param limit=100` reads 100 ads in one paced request; a limit that is not 1 to 100 is a usage error.
 - `search` without TEXT (only `--category`, `--province`, prices) finds ads: it sent an empty `text`, for which the site answers 0 results.
 - `chat`, with a conversation id, and `reply` read the conversation once instead of twice before they show it or send: one paced request less.

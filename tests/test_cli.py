@@ -196,6 +196,14 @@ def test_upstream_error(cli, capsys, monkeypatch):
     assert code == 4 and env["outcome"] == "upstream_error" and env["error"]["write_happened"] is False
 
 
+def test_writes_never_follow_redirects(cli):
+    seen = {}
+    s = types.SimpleNamespace(uid="1", request=lambda method, url, **kw: seen.update(kw) or Resp())
+    cli.DRY = False
+    cli.send(s, "POST", "https://classifieds.gw.milanuncios.com/x", write=True, json={})
+    assert seen["allow_redirects"] is False
+
+
 def fixture(name):
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 

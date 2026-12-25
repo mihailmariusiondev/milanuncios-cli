@@ -9,9 +9,10 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from datetime import datetime
-from email.utils import parsedate_to_datetime
 import requests
 from cli_session import require_installed
+from cli_session.chrome import chrome_major
+from cli_session.pacing import cooldown_seconds
 from cli_session.cli import hint
 
 CONFIG_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "milanuncios-cli/config")
@@ -41,15 +42,8 @@ def setting(key, default=""):
 VERSION = "2.2.0"
 SCHEMA = 2  # family envelope; 1 had error.code = the exit code (a number) and no data/error keys on some envelopes
 PROFILE = os.path.expanduser(setting("MILANUNCIOS_CHROME_PROFILE", "~/.config/google-chrome"))  # Chrome user-data dir holding the logged-in session
-def chrome_major():
-    """Major version of the user's Chrome, from the `Last Version` file of its user-data dir (158, the old fixed User-Agent's, when unreadable)."""
-    try:
-        with open(os.path.join(PROFILE, "Last Version")) as f: return int(f.read().split(".")[0])
-    except (OSError, ValueError): return 158
-
-
 # Default User-Agent: the user's Chrome's own.
-UA = setting("MILANUNCIOS_USER_AGENT") or f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome_major()}.0.0.0 Safari/537.36"
+UA = setting("MILANUNCIOS_USER_AGENT") or f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome_major(PROFILE)}.0.0.0 Safari/537.36"
 STREAM = "https://chat.stream-io-api.com"
 STREAM_KEY = "5b9z96hajbmh"  # public key in the web bundle (main.*.js STREAM_API_KEY, production)
 GWS = {k: f"https://{k}.gw.milanuncios.com" for k in ("classifieds", "contact", "personalisation", "products", "searchapi", "userprofiles", "payments", "trust", "shipping", "wallets", "stores", "promotions", "privacy", "authentication")}
@@ -91,7 +85,7 @@ def halt_until():
 
 
 @contextmanager
-def pace(*, from_end=False):
+def pace():
     """Milanuncios blocks fast clients: one request at a time, 15-20 s apart (jittered), on a clock shared by every process. The flock is held through
     the request, so the cool-down check and the request are atomic across processes; refuses (exit 5) while a 403/429/captcha cool-down runs.
     Every live request runs inside it, so it also refuses outside a mise install."""
@@ -105,11 +99,7 @@ def pace(*, from_end=False):
         last = os.fstat(f.fileno()).st_mtime
         if last + (gap := random.uniform(15, 20)) > time.time(): time.sleep(last + gap - time.time())
         os.utime(clock)  # mtime = start of the latest request
-        try:
-            yield
-        finally:
-            if from_end:
-                os.utime(clock)
+        yield
 
 
 def login_halt_file():
@@ -133,15 +123,6 @@ def halt(secs):
     os.makedirs(STATE, exist_ok=True)
     with open(os.path.join(STATE, "halt"), "w") as f: f.write(str(time.time() + secs))
     return secs
-
-
-def retry_after(r):
-    """Retry-After (seconds or HTTP date); blocks usually carry none, so default to 1 h."""
-    ra = r.headers.get("Retry-After", "")
-    try: return float(ra)
-    except ValueError:
-        try: return parsedate_to_datetime(ra).timestamp() - time.time()
-        except (TypeError, ValueError): return 3600.0
 
 
 def preview(msg):
@@ -413,6 +394,7 @@ def web_session(anon=False, preview=False):
     """Cookie session + the headers the web app's gateway calls carry. anon=True: public reads (search, profiles, category data) work without a login.
     No session in the jar: log in with the configured password (once; the jar keeps the session) or, without credentials, exit 3 on the first real request."""
     ck = stored_cookies()
+    if ACTIVE_COMMAND in ("search", "profile", "drift"): ck = {k: v for k, v in ck.items() if k == "reese84"}  # proven without a login: no paced token renewal before them
     if "ma_uid" not in ck and not anon and not DRY and not all(credentials()): raise CliError("no Milanuncios session", 3, hint=LOGIN_STEP)  # a preview of a write that needs no read works offline with a placeholder id
     s = requests.Session(); s.headers["User-Agent"] = UA
     set_cookies(s, ck)
@@ -529,7 +511,7 @@ def _send(s, method, url, **kw):
             again = not write and not botchecked and imperva(r) and recopy(s, ("reese84",))  # a stale session: the user's Chrome's newer one, one repeat, no cool-down
         if again: pass
         elif r.status_code in (403, 429) or captcha(r):
-            secs = halt(retry_after(r))
+            secs = halt(cooldown_seconds(r.headers.get("Retry-After")))
             raise CliError(f"STOP: {what} -> HTTP {r.status_code} ({'captcha page' if captcha(r) else 'interruption page: the session is missing or stale' if imperva(r) else 'blocked, captcha not verified'}); cool-down {int(secs)} s (Retry-After {r.headers.get('Retry-After') or 'absent, 1 h default'})", 5, r.status_code, "wait for the cool-down shown by `milanuncios doctor`, then try one read" + ("; for the interruption page delete the cookie jar (`doctor` shows its path) so the next run copies a fresh session from Chrome" if imperva(r) else ""))
     if again: return send(s, method, url, raw=raw, redirects=redirects, renewed=renewed, botchecked=True, **kw)
     if r.status_code == 401:
@@ -587,8 +569,6 @@ def doctor(args):
                         "asc_expires": datetime.fromtimestamp(expires).isoformat(timespec="minutes") if expires else None,
                         "refresh_present": "ma_refresh_token" in jar, "bot_check_present": "reese84" in jar}
         if "ma_uid" not in jar and not rep["credentials_set"]: rep["missing_setup"].append(LOGIN_STEP)
-    except FileNotFoundError:
-        if not rep["credentials_set"]: rep["missing_setup"].append(LOGIN_STEP)  # no Chrome cookie DB in that profile yet
     except Exception as e:
         rep["missing_setup"].append(f"cookie source unreadable ({type(e).__name__})")
     if rep["halt"]["active"]: rep["missing_setup"].append("cool-down active after a 403/429/captcha: wait, then try one read")
@@ -751,10 +731,6 @@ def media(s, args):
     out(gw(s, "GET", "classifieds", f"/api/v1/classifieds/{legacy_id(s, args.id)}/media"))
 
 
-def activation_requirements(s, args):
-    out(gw(s, "GET", "classifieds", f"/v1/classifieds/{args.id}/activation-requirements"))
-
-
 def ad_status(s, args):
     """pause / activate (PUT status/PAUSED|ACTIVE) and reserve / release (POST status/reserve|release). Activating publishes the ad: Ask-first. Verified by reading the ad back."""
     c = args.cmd
@@ -789,10 +765,6 @@ def listing_renew(s, args):
 def deliveries(s, args):
     args.cmd, args.param = "shipping-buyer-offers" if args.buyer else "shipping-seller-offers", []
     table_read(s, args)
-
-
-def blocked_categories(s, args):
-    out(gw(s, "GET", "classifieds", f"/api/v1/users/{s.uid}/classifieds/blockedCategories"))
 
 
 # --- create / edit / delete / photos (bodies captured from the web form, 24/10/2026; see COVERAGE.md) ------------
@@ -837,13 +809,12 @@ def ad_edit(s, args):
     row = own_ad(s, args.id); editable(row, "ad-edit")
     body = ad_body(s, row["id"], row, args)
     gw(s, "PUT", "classifieds", f"/api/v2/classifieds/{row['id']}", json=body, write=True)
-    if not DRY:
-        same = lambda k: float(back[k]) == float(body[k]) if k == "price" else str(back.get(k)).strip().lower() == str(body[k]).strip().lower()  # the site upper-cases titles
-        for _ in range(5):  # the listing lags the write by a few seconds
-            time.sleep(3); back = own_ad(s, row["id"])
-            bad = [k for k in ("title", "description", "price", "itemCondition", "category") if not same(k)]
-            if not bad: break
-        if bad: raise CliError(f"edit returned 2xx but the ad does not show the new {', '.join(bad)}", 4)
+    same = lambda k: float(back[k]) == float(body[k]) if k == "price" else str(back.get(k)).strip().lower() == str(body[k]).strip().lower()  # the site upper-cases titles
+    for _ in range(5):  # the listing lags the write by a few seconds
+        time.sleep(3); back = own_ad(s, row["id"])
+        bad = [k for k in ("title", "description", "price", "itemCondition", "category") if not same(k)]
+        if not bad: break
+    if bad: raise CliError(f"edit returned 2xx but the ad does not show the new {', '.join(bad)}", 4)
     done(f"ad-edit {row.get('legacyId')}: ok", id=row["id"])
 
 
@@ -1029,7 +1000,6 @@ def media_ids(s, lid):
 def put_media(s, lid, ids, what):
     """PUT the final image list, then read it back: the site can answer 2xx and keep the old list."""
     gw(s, "PUT", "classifieds", f"/api/v1/classifieds/{lid}/media", json={"media": {"images": [{"id": i, "sorting": n} for n, i in enumerate(ids, 1)]}}, write=True)
-    if DRY: return
     time.sleep(2)
     got = [i["id"] for i in media_ids(s, lid)]
     if got != list(ids): raise CliError(f"{what}: PUT answered 2xx but the ad's photos are {got}, expected {list(ids)}: do NOT retry blindly, check `milanuncios listing photos {lid}`", 4)
@@ -1091,10 +1061,6 @@ def favorite_set(s, args):
     done(f"{args.cmd} {args.id}: ok", id=args.id)
 
 
-def searches(s, args):
-    out(gw(s, "GET", "searchapi", f"/users/{s.uid}/matchcounters"))
-
-
 def search_save(s, args):
     """Saved searches. Create: POST userprofiles /api/v2/users/{id}/savedsearches with the web's parsedSavedSearch {status, search, channels, title, targeting}
     (SavedSearchUseCasesFactory.5a99b271.js saveSavedSearch; targeting.type = coches|empleo|inmobiliaria for category roots 1|3|32, else miscelanea). Update/read stay v1."""
@@ -1127,10 +1093,6 @@ def saved_searches(s, args):
 def personal(s, args):
     path = {"viewed": "recently-viewed-ads", "price-drops": "price-drops", "favorites-no-contacted": "favorites-no-contacted"}[args.what]
     out(gw(s, "GET", "personalisation", f"/v1/personalisations/{s.uid}/{path}"))
-
-
-def purchases(s, args):
-    out(gw(s, "GET", "payments", f"/v1/users/{s.uid}/purchases"))
 
 
 # --- chats (Stream Chat) --------------------------------------------------------------------------
@@ -1319,6 +1281,10 @@ def chat_state(s, args):
 # READS: name -> (service, path with {id}/{me}, help, takes an id). GATED: writes that reach a person / the public / identity / money; preview unless
 # --confirm: name -> (method, service, path, help, body builder or None for --data, positional args).
 READS = {
+    "activation-requirements": ("classifieds", "/v1/classifieds/{id}/activation-requirements", "what an ad still needs before it can be activated (uuid)", True),
+    "blocked-categories": ("classifieds", "/api/v1/users/{me}/classifieds/blockedCategories", "categories I cannot publish in", False),
+    "searches": ("searchapi", "/users/{me}/matchcounters", "my saved searches with new-match counters", False),
+    "purchases": ("payments", "/v1/users/{me}/purchases", "my paid products", False),
     "ad-detail": ("classifieds", "/api/v2/classifieds/{id}", "one of my ads as the edit form sees it (uuid; paused ads answer AdNotFound)", True),
     "publication-requirements": ("classifieds", "/v1/classifieds/{id}/publication-requirements", "what an ad still needs before publishing (uuid)", True),
     "ad-identifiers": ("classifieds", "/api/v1/classifieds/{id}/identifiers", "identifiers of an ad (uuid)", True),
@@ -1418,9 +1384,8 @@ def favorites_clear(s, args):
     if DRY: preview(f"DELETE {GWS['personalisation']}/v1/users/{s.uid}/favorites (the ids it removes are read and printed when executing)"); return done("")
     ids = [a["id"] for a in gw(s, "GET", "personalisation", f"/v1/users/{s.uid}/favorites").get("ads", [])]
     gw(s, "DELETE", "personalisation", f"/v1/users/{s.uid}/favorites", write=True)
-    if not DRY:
-        left = gw(s, "GET", "personalisation", f"/v1/users/{s.uid}/favorites").get("ads", [])
-        if left: raise CliError(f"favorites-clear returned 2xx but {len(left)} favourites remain", 4)
+    left = gw(s, "GET", "personalisation", f"/v1/users/{s.uid}/favorites").get("ads", [])
+    if left: raise CliError(f"favorites-clear returned 2xx but {len(left)} favourites remain", 4)
     done(f"favorites-clear: removed {len(ids)}", removed=ids)
 
 
@@ -1570,8 +1535,6 @@ q.add_argument("--category", type=int); q.add_argument("--province", type=int); 
 for _n in ("ads", "listings"):  # listings: the family's task name (wallapop-cli), same command
     q = paged(add(_n, ads, "my ads (uuid, legacy id, status, reserved, photos)", parent=None if _n == "ads" else sub, listed=False), 20); q.add_argument("--status", default="ACTIVE", help="ACTIVE|PAUSED|... (PAUSED shows paused ads)"); q.add_argument("--keyword")
 add("ads-count", ads_count, "my ads per status")
-add("activation-requirements", activation_requirements, "what an ad still needs before it can be activated (uuid)").add_argument("id")
-add("blocked-categories", blocked_categories, "categories I cannot publish in")
 for c, h in (("pause", "pause an ad (hides it)"), ("activate", "activate a paused ad = PUBLISH it (Ask-first)")):
     add(c, ad_status, h, listed=False).add_argument("id", help="legacy id, uuid or part of the title (`ads`)")
 def price(v):
@@ -1597,9 +1560,7 @@ create_args(add("ad-create", ad_create, "PUBLISH one ad (previews unless --confi
 add("favorites", favorites, "my favourite ads")
 for c, h in (("favorite", "add an ad to favourites"), ("unfavorite", "remove an ad from favourites")):
     add(c, favorite_set, h).add_argument("id")
-add("searches", searches, "my saved searches with new-match counters")
 add("personal", personal, "recently viewed / price drops / favourites not yet contacted").add_argument("what", choices=["viewed", "price-drops", "favorites-no-contacted"])
-add("purchases", purchases, "my paid products")
 q = paged(add("chats", chats, "inbox, newest first (pages of -n, --page P)", "chat"), 30); q.add_argument("--hidden", action="store_true", help="hidden conversations")
 q = add("chat", chat, "messages of one conversation (id, or part of the ad title / person)", "chat"); q.add_argument("id"); q.add_argument("-n", "--limit", type=bounded(300), default=50, help="newest N messages (1-300)"); q.add_argument("--hidden", action="store_true")
 q = add("reply", reply, "send a message, then read it back (real person: preview first; --confirm)", "chat"); q.add_argument("id"); q.add_argument("text", nargs="?", default=""); q.add_argument("--attach", metavar="FILE", help="also send one file the web chat accepts (jpg, png, gif, pdf)")

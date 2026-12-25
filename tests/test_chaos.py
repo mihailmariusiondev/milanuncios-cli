@@ -219,9 +219,9 @@ def interruption():
 def test_user_agent_is_the_user_chromes_own(cli, tmp_path, monkeypatch):
     (tmp_path / "chrome").mkdir(); (tmp_path / "chrome/Last Version").write_text("188.0.1.2")
     monkeypatch.setattr(cli, "PROFILE", str(tmp_path / "chrome"))
-    assert cli.chrome_major() == 188
+    assert cli.chrome_major(cli.PROFILE) == 188
     monkeypatch.setattr(cli, "PROFILE", str(tmp_path / "no-chrome"))
-    assert cli.chrome_major() == 158  # no Last Version: the old fixed User-Agent, not Chrome/0.0.0.0
+    assert cli.chrome_major(cli.PROFILE) > 0  # no Last Version: the library fallback, not Chrome/0.0.0.0
 
 
 def test_a_401_never_swaps_in_another_accounts_chrome_session(cli, capsys, monkeypatch):

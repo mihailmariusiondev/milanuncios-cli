@@ -144,3 +144,12 @@ def test_a_write_preview_never_logs_in(cli, capsys, monkeypatch):
     transport(monkeypatch, Resp(), sent)
     code, env = run(cli, capsys, monkeypatch, "--json", "contact", "1", "hola")
     assert (code, env["outcome"], sent) == (0, "preview", [])
+
+
+def test_search_sends_no_login_and_no_token_renewal(cli, capsys, monkeypatch):
+    cli.chrome_cookies = lambda: {k: SimpleNamespace(value=v, expires=None) for k, v in
+                                  {"reese84": "session", "ma_uid": "1000001", "ma_refresh_token": "refresh", "ASC": synthetic_jwt(1)}.items()}
+    sent = []
+    transport(monkeypatch, Resp(), sent)
+    run(cli, capsys, monkeypatch, "--json", "search", "bici")
+    assert [(url.split("?")[0].rsplit("/", 1)[1], cookies) for _, url, _, cookies, _ in sent] == [("listing", {"reese84"})]

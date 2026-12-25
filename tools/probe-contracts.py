@@ -16,7 +16,6 @@ SENT = "ZZID"
 os.environ["MILANUNCIOS_STATE"] = tempfile.mkdtemp(prefix="ma-probe-")  # publish receipts and the clock never touch the real state
 m = types.ModuleType("probe_cli"); m.__file__ = cli
 exec(compile(open(cli, encoding="utf-8").read(), cli, "exec"), m.__dict__)
-site = "ma" if hasattr(m, "GWS") else "wp"
 calls = []
 
 
@@ -73,12 +72,7 @@ def fake_request(self, method, url, **kw):
 requests.Session.request = fake_request
 m.pace = lambda **kwargs: contextlib.nullcontext()
 m.time = types.SimpleNamespace(sleep=lambda seconds: None, time=__import__("time").time)  # read-back waits
-if site == "ma":
-    m.chrome_cookies = lambda: {"ma_uid": types.SimpleNamespace(value="OWNER", expires=None)}
-else:  # wallapop: skip the cookie export / token mint, hand every command a session whose transport is the fake
-    def fake_login():
-        s = requests.Session(); s.headers["Authorization"] = "Bearer x"; return s
-    m.login = fake_login
+m.chrome_cookies = lambda: {"ma_uid": types.SimpleNamespace(value="OWNER", expires=None)}
 
 tmp = tempfile.NamedTemporaryFile(suffix=".jpg", delete=False); tmp.write(b"x"); tmp.close()
 
@@ -119,13 +113,12 @@ def norm(path):
 
 def svc_of(url):
     host = re.match(r"https?://([^/]+)", url).group(1)
-    if site == "ma":
-        if host.endswith(".gw.milanuncios.com"): return host.split(".")[0]
-        if host == "www.milanuncios.com": return "monolith"
+    if host.endswith(".gw.milanuncios.com"): return host.split(".")[0]
+    if host == "www.milanuncios.com": return "monolith"
     return host
 
 
-parsers = m.command_parsers() if site == "ma" else m.sub.choices
+parsers = m.command_parsers()
 names = [n for n in parsers if n not in ("drift", "selftest") and (SECRETS or n not in ("doctor", "request", "inbox", "item", "deliveries", "listing options"))]  # drift: a version check, not an endpoint
 leaks = []
 if os.environ.get("PROBE_ONLY"): names = [n for n in names if n == os.environ["PROBE_ONLY"]]
@@ -148,10 +141,9 @@ for n in names:
             if "eyJ" + MARK in buf.getvalue(): leaks.append((n, " ".join(js + dry), "jwt", "eyJ"))
         # a --dry-run preview names the request it would send: `[dry-run] METHOD URL ...`
         calls += [(mm.group(1), mm.group(2)) for mm in re.finditer(r"^\[dry-run\] (GET|POST|PUT|PATCH|DELETE) ((?:https?://)?/?\S+)", buf.getvalue(), re.M)]
-        calls[:] = [(a, b if b.startswith("http") else "https://api.wallapop.com/" + b.lstrip("/")) for a, b in calls]
     FAIL[0] = 0
     # live attempt (no --dry-run) of a write is refused before the transport or sent to the fake one: both recorded, nothing leaves this process
-    for meth, url in calls: rows.add((n, meth, svc_of(url), norm(url) if site == "wp" else norm(re.sub(r"^https://[^/]+", "", url))))
+    for meth, url in calls: rows.add((n, meth, svc_of(url), norm(re.sub(r"^https://[^/]+", "", url))))
 os.unlink(tmp.name)
 if SECRETS:
     sink = "HTTP 500 " + json.dumps(FIRST) + " ?token=abc12 and " + json.dumps({"a": [{"password": MARK + "K"}]}) + "\n" + HDRS

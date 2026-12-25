@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Resolve every HTTP call in a downloaded web bundle into METHOD + concrete path template, with file:line:col.
-// usage: node resolve-routes.mjs SITE(wp|ma) BUNDLE_DIR > routes.jsonl   (needs `npm i acorn` next to it or in NODE_PATH)
+// usage: node resolve-routes.mjs ma BUNDLE_DIR > routes.jsonl   (needs `npm i acorn` next to it or in NODE_PATH)
 // Placeholders: {name} = function parameter / runtime value; {?expr} = could not be resolved statically (kept visible, never guessed).
 // shortcut: constant propagation only (const/var inits, helper functions, class fields, esbuild imports, webpack config.get keys); no loops/flow.
 import fs from "node:fs";
@@ -114,7 +114,6 @@ function exportedDecl(file, expName, depth) {
   return imp ? exportedDecl(imp.from, imp.name, depth + 1) : null;
 }
 const ph = (s) => ["{?" + s + "}"];
-const src = (n) => n.file ? "" : "";
 function ev(n, env, depth = 0) {
   if (!n) return ph("empty");
   if (depth > 14) return ph("depth");
@@ -283,34 +282,3 @@ function visit(n, F) {
   }
 }
 Object.values(files).forEach((F) => visit(F.ast, F));
-
-// ---- second extractor: URL-shaped expressions that are not a plain `http.verb(url)` call (uploads, request("delete",...), URL helpers, bases) ----
-const URLISH = /(^|\/)(api\/v3|api\/v1|bff|shnm-portlet|api\/auth|v1|v2|v3)(\/|$)|^https?:\/\/(api|es|www|[a-z]+)\.(wallapop|milanuncios)\.com/;
-function litVisit(n) {
-  if (!n || typeof n.type !== "string") return;
-  if (n.type === "ObjectExpression") {
-    const g = (k) => n.properties.find((p) => p.type === "Property" && !p.computed && (p.key.name || p.key.value) === k)?.value;
-    const u = g("url"), m = g("method");
-    if (u && m && m.type === "Literal") for (const x of ev(u, null)) if (/\//.test(x)) console.log(JSON.stringify({ site, kind: "obj", method: String(m.value).toUpperCase(), url: x, at: lineOf(n) }));
-  }
-  const top = (n.type === "TemplateLiteral" || (n.type === "BinaryExpression" && n.operator === "+") || (n.type === "Literal" && typeof n.value === "string"));
-  if (top && !(n.parent && (n.parent.type === "TemplateLiteral" || (n.parent.type === "BinaryExpression" && n.parent.operator === "+")))) {
-    const pc = n.parent;
-    const asArg0 = pc && pc.type === "CallExpression" && pc.arguments[0] === n && pc.callee.type === "MemberExpression" && METHODS.has(pc.callee.property.name);
-    if (!asArg0) for (const x of ev(n, null)) {
-      const rel = x.replace(BASE, "");
-      if (/^(api\/(v3|auth)|bff\/|shnm-portlet\/)/.test(rel) || (BASE && x.startsWith(BASE))) {
-        let hint = "?"; let q = n;
-        while (q && !isFn(q)) { if (q.type === "CallExpression" && q.callee.type === "MemberExpression" && q.callee.property.name === "request" && q.arguments[0]?.type === "Literal") { hint = String(q.arguments[0].value).toUpperCase(); break; } q = q.parent; }
-        console.log(JSON.stringify({ site, kind: "lit", method: hint, url: x, at: lineOf(n) }));
-      }
-    }
-  }
-  for (const k in n) {
-    if (k === "parent" || k === "file" || k === "decls" || k === "thisMembers") continue;
-    const v = n[k];
-    if (Array.isArray(v)) v.forEach((c) => c && typeof c.type === "string" && litVisit(c));
-    else if (v && typeof v.type === "string") litVisit(v);
-  }
-}
-if (process.env.LITERALS) Object.values(files).forEach((F) => litVisit(F.ast));
