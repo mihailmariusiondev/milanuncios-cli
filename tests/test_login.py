@@ -135,3 +135,12 @@ def test_a_blocked_login_names_its_reason_and_stops_only_this_accounts_logins(cl
     assert env["data"]["login_halt"]["active"] is True and env["data"]["halt"]["active"] is False
     monkeypatch.setattr(cli, "ACCOUNT", "TEST_OTHER")  # another account is not stopped
     assert cli.login_halt_until() == 0
+
+
+def test_a_write_preview_never_logs_in(cli, capsys, monkeypatch):
+    """Every advanced write, not only the task ones: `contact` without --confirm sent the password."""
+    logged_out(cli, monkeypatch)
+    sent = []
+    transport(monkeypatch, Resp(), sent)
+    code, env = run(cli, capsys, monkeypatch, "--json", "contact", "1", "hola")
+    assert (code, env["outcome"], sent) == (0, "preview", [])

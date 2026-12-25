@@ -128,8 +128,8 @@ def login_halt(secs):
 
 
 def halt(secs):
-    """403/429/captcha: remember a cool-down for later processes (Retry-After as sent, no 6 h cap). Nothing is retried."""
-    secs = min(max(secs, 1), 30 * 86400)  # only to keep the timestamp representable; the error shows the applied wait
+    """403/429/captcha: remember a cool-down for later processes (Retry-After, at least 60 s, no 6 h cap). Nothing is retried."""
+    secs = min(max(secs, 60), 30 * 86400)  # a minute at least, even when the site says 0; the top only keeps the timestamp representable; the error shows the applied wait
     os.makedirs(STATE, exist_ok=True)
     with open(os.path.join(STATE, "halt"), "w") as f: f.write(str(time.time() + secs))
     return secs
@@ -168,7 +168,8 @@ def note(msg):
 SECRET = re.compile(r"password|token|secret|authorization|cookie|card|iban|apikey|api_key|session", re.I)
 JWT = re.compile(r"eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*|(?i:Bearer)\s+(?!\[REDACTED)[\w.~+/=-]{16,}")
 HEADER = re.compile(r"authorization|cookie", re.I)  # header values are the WHOLE line: `Basic <t>`, `a=1; b=2; Path=/`
-KEYED = re.compile(r"""(?i)(?:\\*["'])?[\w-]*(?:password|token|secret|authorization|cookie|card|iban|apikey|api_key|session)[\w-]*(?:\\*["'])?\s*[:=]\s*(?:Bearer\s+)?""")
+# The lookahead: our own "POST .../token: network error (...)" and ": HTTP 401" are no secret.
+KEYED = re.compile(r"""(?i)(?:\\*["'])?[\w-]*(?:password|token|secret|authorization|cookie|card|iban|apikey|api_key|session)[\w-]*(?:\\*["'])?\s*[:=](?!\s*(?:network error \(|HTTP \d{3}))\s*(?:Bearer\s+)?""")
 
 
 def _span(s, i, line=False):
@@ -682,19 +683,23 @@ def ad_row(a):
 
 
 def search(s, args):
-    p = {"text": args.text, "sort": args.order, "page": args.page}
+    p = {**({"text": args.text} if args.text else {}), "sort": args.order, "limit": 30}  # the site finds nothing for an empty `text`
     for k, v in (("priceFrom", args.min_price), ("priceTo", args.max_price), ("category", args.category), ("province", args.province)):
         if v is not None: p[k] = v
     if args.shippable: p["isShippable"] = "true"
     p.update(kv(args.param))
+    if not re.fullmatch("[1-9][0-9]?|100", str(p["limit"])): raise CliError("--param limit must be a whole number from 1 to 100", 2)  # the site gives at most 100: a larger step would skip ads
+    per, by_page = int(p["limit"]), "offset" not in p
+    if by_page: p["offset"] = (args.page - 1) * per  # the site ignores `page`: it answered page 1 again
     d = gw(s, "GET", "searchapi", "/v1/listing?" + urllib.parse.urlencode(p))
-    rows = [ad_row(a) for a in d.get("ads", [])]  # fixed pages of 30: never trimmed, so no row is lost between --page values
+    rows = [ad_row(a) for a in d.get("ads", [])]  # never trimmed, so no row is lost between --page values
     pg = d.get("pagination")
     pg = pg if isinstance(pg, dict) else {}
+    if by_page and args.page > 1 and pg.get("page") == 1: raise CliError(f"search: the site answered page 1 to --page {args.page}", 4, hint="use one page of --param limit=100, or split the search by price", outcome="drift")
     hits = pg.get("totalHits")
     total = hits.get("value") if isinstance(hits, dict) else None
     out(rows, [f"{r['price']}  {r['title'][:70]}\n      {r['id']} {r['seller']} {r['url']}" for r in rows] + [f"{len(rows)} of {total} (page {pg.get('page')})"],
-        next_page=args.page + 1 if type(total) is int and args.page * 30 < total else None, total=total)
+        next_page=args.page + 1 if type(total) is int and args.page * per < total else None, total=total)
 
 
 def ads(s, args):
@@ -739,10 +744,7 @@ def lid_of(row):
 
 def legacy_id(s, ad_id):
     """The ad management API takes the numeric legacy id; accept it directly or resolve an ad uuid / title part from `ads`."""
-    if str(ad_id).isdigit(): return str(ad_id)
-    hits = [a for a in iter_ads(s) if ad_id == a["id"] or ad_id.lower() in a["title"].lower()]
-    if len(hits) != 1: raise CliError(f"{len(hits)} ads of mine match {ad_id!r} (see `milanuncios ads`)", 2)
-    return lid_of(hits[0])
+    return str(ad_id) if str(ad_id).isdigit() else lid_of(own_ad(s, ad_id))
 
 
 def media(s, args):
@@ -1167,11 +1169,10 @@ def all_channels(st, hidden=False, page=50):
         offset += page
 
 
-def resolve(st, key, hidden=False):
-    """Channel by exact id (queried directly, wherever it sits in the inbox) or by a unique substring of its id, ad title or counterpart name across the WHOLE inbox."""
+def resolve(st, key, hidden=False, n=1):
+    """Channel with its newest n messages, by exact id (queried directly, wherever it sits in the inbox) or by a unique substring of its id, ad title or counterpart name across the WHOLE inbox."""
     if re.fullmatch(r"[0-9a-f-]{20,}|[\w-]{20,}", key):
-        try:
-            if fetch(st, key, 1)["channel"]["id"] == key: return key
+        try: return fetch(st, key, n)
         except CliError as e:
             if e.code != 2: raise
     hits = [c for c in all_channels(st, hidden) if key.lower() in (c["channel"]["id"] + c["channel"]["extra_data"].get("name", "") + other(st, c)).lower()]
@@ -1179,7 +1180,7 @@ def resolve(st, key, hidden=False):
     hits = exact or hits
     if not hits and WALKED[0] >= MAX_WALK: raise CliError(f"{key!r}: no match in the newest {MAX_WALK * 50} conversations", 4, hint="pass the conversation id from `milanuncios inbox`")
     if len(hits) != 1: raise CliError(f"{key!r}: {len(hits)} conversations match" + "".join(f"\n  {c['channel']['id']}  {other(st, c)} | {c['channel']['extra_data'].get('name')}" for c in hits[:20]), 2)
-    return hits[0]["channel"]["id"]
+    return fetch(st, hits[0]["channel"]["id"], n) if n > 1 else hits[0]
 
 
 def fetch(st, cid, n):
@@ -1220,7 +1221,7 @@ def chat_rows(st, channels):
 
 def chat(s, args):
     st = stream_session(s)
-    cid = resolve(st, args.id, args.hidden); ask = min(args.limit + 1, 300); c = fetch(st, cid, ask)  # one more than shown tells a cut chat from one that ends here
+    ask = min(args.limit + 1, 300); c = resolve(st, args.id, args.hidden, ask); cid = c["channel"]["id"]  # one more than shown tells a cut chat from one that ends here
     more = len(c["messages"]) >= ask; c["messages"] = c["messages"][-args.limit:]
     rows = rows_of(st, c); title = c["channel"]["extra_data"].get("name")
     out({"id": cid, "with": other(st, c), "ad": title, "messages": rows, "truncated": more, "next_cursor": None}, [f"{other(st, c)} | {title} | {cid}"] + [f"{r['at']}  {r['from']}: {r['text']}" + "".join(f"  [{a['type']}] {a['url']}" for a in r.get("attachments", [])) for r in rows])
@@ -1253,7 +1254,7 @@ def reply(s, args):
         preview(f"POST {STREAM}/channels/messaging/{key}/message " + json.dumps(body, ensure_ascii=False))
         return done("")
     st = stream_session(s)
-    cid = resolve(st, args.id); c = fetch(st, cid, 1)
+    c = resolve(st, args.id); cid = c["channel"]["id"]
     limit = c["channel"]["config"]["max_message_length"]
     if len(text) > limit: raise CliError(f"text is {len(text)} chars, the chat allows {limit}", 2)
     mid = f"{st.uid}-{uuid.uuid4()}"
@@ -1309,7 +1310,7 @@ def chat_state(s, args):
     if c == "delete-message":
         send(st, "DELETE", f"{STREAM}/messages/{args.id}", write=True)
         return done(f"deleted message {args.id}", id=args.id)
-    cid = resolve(st, args.id, hidden=(c == "show"))
+    cid = resolve(st, args.id, hidden=(c == "show"))["channel"]["id"]
     send(st, "POST", f"{STREAM}/channels/messaging/{cid}/{ep}", json={}, write=True)
     done(f"{c} {cid}: ok", id=cid)
 
@@ -1563,7 +1564,7 @@ q = add("drift", drift, "offline reference check; --live: web bundle vs the last
 add("me", me, "my profile, ad counts and balance")
 add("profile", profile, "any user's public profile").add_argument("id")
 q = add("request", request, "raw GET on a gateway service"); q.add_argument("service"); q.add_argument("path")
-q = add("search", search, "search all of Milanuncios (pages of 30, --page P)"); q.add_argument("--page", "--cursor", type=bounded(10000), default=1); q.add_argument("text", nargs="?", default="")
+q = add("search", search, "search all of Milanuncios (pages of 30, --page P; --param limit=100 reads 100 in one request)"); q.add_argument("--page", "--cursor", type=bounded(10000), default=1); q.add_argument("text", nargs="?", default="")
 q.add_argument("--order", default="date", choices=["date", "relevance"]); q.add_argument("--min-price", type=int); q.add_argument("--max-price", type=int)
 q.add_argument("--category", type=int); q.add_argument("--province", type=int); q.add_argument("--shippable", action="store_true"); q.add_argument("--param", action="append", default=[], help="extra KEY=VALUE query param")
 for _n in ("ads", "listings"):  # listings: the family's task name (wallapop-cli), same command
@@ -1573,9 +1574,14 @@ add("activation-requirements", activation_requirements, "what an ad still needs 
 add("blocked-categories", blocked_categories, "categories I cannot publish in")
 for c, h in (("pause", "pause an ad (hides it)"), ("activate", "activate a paused ad = PUBLISH it (Ask-first)")):
     add(c, ad_status, h, listed=False).add_argument("id", help="legacy id, uuid or part of the title (`ads`)")
+def price(v):
+    if not 0 <= (n := float(v)) < math.inf: raise argparse.ArgumentTypeError("must be zero or a positive number")
+    return n
+
+
 def edit_args(q):
     q.add_argument("id", help="legacy id, uuid or part of the title")
-    q.add_argument("--title"); q.add_argument("--description"); q.add_argument("--price", type=float); q.add_argument("--condition", help="e.g. BRAND_NEW, BAD_CONDITION"); q.add_argument("--category", type=int); q.add_argument("--weight", help="packageWeight, default NONE (hand delivery)")
+    q.add_argument("--title"); q.add_argument("--description"); q.add_argument("--price", type=price); q.add_argument("--condition", help="e.g. BRAND_NEW, BAD_CONDITION"); q.add_argument("--category", type=int); q.add_argument("--weight", help="packageWeight, default NONE (hand delivery)")
 
 
 edit_args(add("ad-edit", ad_edit, "edit one of my ads (unspecified fields keep their value; live ads change publicly)", listed=False))
@@ -1583,7 +1589,7 @@ edit_args(add("ad-edit", ad_edit, "edit one of my ads (unspecified fields keep t
 
 def create_args(q):
     q.add_argument("--category", required=True); q.add_argument("--title", required=True); q.add_argument("--description", required=True)
-    q.add_argument("--price", type=float, required=True); q.add_argument("--condition", required=True); q.add_argument("--weight", default="NONE", choices=["NONE"], help="hand delivery; shipping requires a separate verified flow"); q.add_argument("--like", help="ad whose location to copy (default: my newest)"); q.add_argument("--location", help="address or town to search instead (needed for an account without ads)")
+    q.add_argument("--price", type=price, required=True); q.add_argument("--condition", required=True); q.add_argument("--weight", default="NONE", choices=["NONE"], help="hand delivery; shipping requires a separate verified flow"); q.add_argument("--like", help="ad whose location to copy (default: my newest)"); q.add_argument("--location", help="address or town to search instead (needed for an account without ads)")
     q.add_argument("--draft-id", help="resume only an unpublished draft from a failed attempt; no new draft is created"); q.add_argument("--photo", action="append", default=[], required=True, help="photo path (repeat 1-9 times)"); q.add_argument("--attr", action="append", default=[], metavar="KEY=VALUE"); q.add_argument("--approval-digest", help="content_sha256 of the approved preview; required with --confirm")
 
 
@@ -1623,7 +1629,6 @@ for _n, (_m, _svc, _p, _h, _b, _pos) in GATED.items():
     for _a in _pos: _q.add_argument(_a)
     if _n == "email-verify": _q.add_argument("--data-stdin", action="store_true", required=True, help='read {"token":"..."} from stdin')
     elif _b is None: body_args(_q, not _pos, "JSON body (not derivable without running the form)")
-    else: _q.add_argument("--data", help=argparse.SUPPRESS)
     if _n == "email-verify-request": _q.add_argument("--origin", default="PROFILE")
 add("profile-image", profile_image, "change my PUBLIC avatar (preview unless --confirm)").add_argument("file")
 add("favorites-clear", favorites_clear, "remove ALL my favourites (prints the removed ids)")
@@ -1707,7 +1712,7 @@ create_args(add("create", ad_create, "PUBLISH one ad (previews unless --confirm 
 
 TASK_GROUPS = (
     ("Start", (("doctor [--live]", "check setup offline or verify the session against the server (--live: one paced read, retry on renewal)"), ("me", "my profile, ad counts and balance"))),
-    ("Find and buy", (("search [TEXT] [--min-price N] [--max-price N] [--category ID] [--province ID] [--shippable] [--order date|relevance] [--page P]", "search all ads (pages of 30); quote multiword TEXT and use the specified amount as --max-price"),
+    ("Find and buy", (("search [TEXT] [--min-price N] [--max-price N] [--category ID] [--province ID] [--shippable] [--order date|relevance] [--page P]", "search all ads (pages of 30; --param limit=100 reads 100 in one request); quote multiword TEXT and use the specified amount as --max-price"),
                       ("item AD_ID", "full public detail of any ad"), ("profile USER_ID", "any user's public profile"),
                       ("favorites", "my favourite ads"), ("favorite AD_ID", "add an ad to my favourites"), ("unfavorite AD_ID", "remove an ad from my favourites (Spanish: quitar de favoritos)"),
                       ("saved-searches", "my saved search alerts"), ("search-save TEXT --category ID [--province ID]", "save a search alert (the site requires a category for keyword alerts)"), ("search-delete SEARCH_ID", "delete a saved search"),
@@ -1743,7 +1748,7 @@ def command_parsers(parser=p, prefix=""):
 
 LOCAL_COMMANDS = {"doctor", "selftest", "drift", "request", "inbox", "item", "deliveries", "listing options"}  # no fixed route of their own (raw GET escape hatch, task commands composing mapped routes), so absent from docs/inventory.tsv
 # Reads that need no login: only `search` and `profile` are proven anonymous (28/11/2026); the rest of the set is by service and may answer 401.
-WRITE_FNS = (ad_status, listing_renew, ad_edit, ad_create, ad_delete, photo_add, photo_delete, favorite_set, favorites_clear, search_save, reply, chat_state, user_block, profile_image)
+WRITE_FNS = (ad_status, listing_renew, ad_edit, ad_create, ad_delete, photo_add, photo_delete, favorite_set, favorites_clear, search_save, reply, chat_state, user_block, profile_image, gated_write)
 PUBLIC = {"search", "profile", "request", "drift"} | {n for n, (svc, path, _, _) in READS.items() if svc in ("searchapi", "trust", "monolith") and "{me}" not in path}
 NEXT_STEP = {1: "check the input; run the raw `request` command to inspect a response", 2: "fix the arguments: milanuncios COMMAND --help", 3: LOGIN_STEP,
              4: "retry once later if it was a read; a write is never retried", 5: "wait for the cool-down (doctor shows it), then ONE read; never loop"}
@@ -1776,9 +1781,10 @@ def main():
         if (i := next((i for i, a in enumerate(argv) if not a.startswith("-")), None)) is not None and argv[i] == "api":  # advanced layer: `api NAME` = `NAME`
             argv = argv[:i] + argv[i + 1:]
             if all(a in {"--json", "--help", "-h"} for a in argv):
-                return out(HELP, [f"{n:<44} {h}" for n, h in HELP.items()] + ["", "run one as `milanuncios api NAME ...` or `milanuncios NAME ...`; arguments: `milanuncios NAME --help`"]) or 0
+                return (emit(data=HELP) if JSON else print(*(f"{n:<44} {h}" for n, h in HELP.items()), "", "run one as `milanuncios api NAME ...` or `milanuncios NAME ...`; arguments: `milanuncios NAME --help`", sep="\n")) or 0  # help, not data to redact
         ARGV[:] = argv; args = p.parse_args(argv); DRY, JSON = args.dry_run or not args.confirm, args.json
         ACTIVE_COMMAND = args.task_name
+        if any(isinstance(v := getattr(args, k, None), str) and not v.strip() for k in ("id", "like", "ad", "owner")): raise CliError("empty id: pass an id or a part of the title or name", 2)  # it is a part of every title: it picked the only ad or chat
         read = args.fn in (table_read, search) or (args.fn is action and ACTIONS[args.cmd][3] == "live")
         if not read and (opt := argv_secret(args)):  # process arguments are visible to every local user and land in shell history
             raise CliError(f"{opt} carries a secret-looking key or value; refused", 2, hint="pass the JSON body with --data-stdin (auth comes from the cookie jar and the credential variables, never from argv)")
@@ -1786,9 +1792,7 @@ def main():
         if args.cmd == "doctor": return doctor(args) or 0
         if args.cmd == "selftest": return selftest(args)
         if args.cmd == "drift" and not args.live: return drift(None, args) or 0  # offline: no cookie read
-        if args.cmd == "ad-create":
-            if not math.isfinite(args.price) or args.price < 0: raise CliError("price must be finite and nonnegative", 2)
-            if DRY: return args.fn(None, args) or 0  # network-free preview: no cookie read
+        if args.cmd == "ad-create" and DRY: return args.fn(None, args) or 0  # network-free preview: no cookie read
         write = args.fn in WRITE_FNS or (args.fn is action and ACTIONS[args.cmd][3] != "live")  # only a write preview skips the login: `me`, `favorites`... are reads too
         return args.fn(web_session(anon=args.cmd in PUBLIC, preview=DRY and write), args) or 0
     except CliError as e:

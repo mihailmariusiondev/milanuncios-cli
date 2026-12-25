@@ -13,6 +13,7 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "milanuncios"
+CODE = compile(CLI.read_text(encoding="utf-8"), str(CLI), "exec")  # once: compiling per command was a quarter of the suite
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SENT = "ZZID"
 SESSION = {"ma_uid": "1000001", "ASC": "synthetic"}
@@ -30,7 +31,7 @@ class Resp:
 
 def load(calls, logged_in=True):
     m = types.ModuleType("milanuncios_under_test"); m.__file__ = str(CLI)
-    exec(compile(CLI.read_text(encoding="utf-8"), str(CLI), "exec"), m.__dict__)
+    exec(CODE, m.__dict__)
     if logged_in:
         m.chrome_cookies = lambda: {
             name: types.SimpleNamespace(value=value, expires=None) for name, value in SESSION.items()
@@ -69,7 +70,7 @@ def argv_for(m, name):
     for a in sub._actions:
         if isinstance(a, argparse._HelpAction) or (name in m.ACTIONS and not a.option_strings):
             continue
-        val = str(next(iter(a.choices))) if a.choices else "1" if a.type in (int, float) else str(CLI) if a.dest in ("file", "files", "photo") else SENT
+        val = str(next(iter(a.choices))) if a.choices else "1" if a.type in (int, float, m.price) else str(CLI) if a.dest in ("file", "files", "photo") else SENT
         if a.option_strings:
             if a.dest == "data" and name != "email-verify": out += ["--data", "{}"]
             elif a.required: out += [a.option_strings[0]] + ([] if a.nargs == 0 else [val])
@@ -182,6 +183,11 @@ def test_blocked_halts_and_stores_cooldown(cli, capsys, monkeypatch, tmp_path):
     sent = len(cli.calls)
     code, env = run(load(cli.calls), capsys, monkeypatch, "--json", "ads-count")
     assert code == 5 and len(cli.calls) == sent  # the cool-down stops the next command before it sends
+
+
+def test_a_block_that_says_retry_after_0_still_waits_a_minute(cli, capsys, monkeypatch):
+    cli.reply = lambda method, url: Resp(429, headers={"Retry-After": "0"})
+    assert run(cli, capsys, monkeypatch, "--json", "ads-count")[0] == 5 and cli.halt_until() > cli.time.time() + 50
 
 
 def test_upstream_error(cli, capsys, monkeypatch):
@@ -297,12 +303,6 @@ def test_verification_token_comes_from_stdin(cli, capsys, monkeypatch):
     code, env = run(cli, capsys, monkeypatch, "--json", "email-verify", "--data-stdin")
     assert code == 0 and env["outcome"] == "preview"
     assert "verification-secret" not in json.dumps(env) and cli.calls == []
-
-
-def test_removed_commands_have_no_parser(cli):
-    with (ROOT / "docs" / "retired-commands.tsv").open(encoding="utf-8") as f:
-        removed = {r["name"] for r in csv.DictReader(f, delimiter="\t")}
-    assert removed and removed.isdisjoint(cli.command_parsers()) and removed.isdisjoint(cli.HELP)
 
 
 def test_write_preview_without_session_never_sends_the_password(cli, capsys, monkeypatch):

@@ -92,8 +92,7 @@ def argv_for(name, q):
         if isinstance(a, argparse._HelpAction): continue
         val = None
         if a.choices: val = str(list(a.choices)[0])
-        elif a.type is int: val = "1"
-        elif a.type is float: val = "1"
+        elif a.type in (int, float, m.price): val = "1"
         elif a.dest in ("file", "files", "photo"): val = tmp.name
         elif a.dest == "category": val = "1"
         else: val = SENT

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `search --page P` reads page P: the site ignores the `page` it was sent and answered page 1 to every page. `--param limit=100` reads 100 ads in one paced request; a limit that is not 1 to 100 is a usage error.
+- `search` without TEXT (only `--category`, `--province`, prices) finds ads: it sent an empty `text`, for which the site answers 0 results.
+- `chat`, with a conversation id, and `reply` read the conversation once instead of twice before they show it or send: one paced request less.
+- A preview of `contact` and of the other advanced writes no longer logs in: without a stored session it sent the password login before it printed the preview.
+- An empty id is refused (exit 2), in a preview too. `listing delete ""` acted on the only ad, and `reply ""` or `hide ""` on the only chat.
+- `listing edit --price` refuses a negative number, `nan` and `inf` (exit 2).
+- `--json api --help` shows the help of every command; 11 came out as `[REDACTED]`.
+- A failed token request says why: `network error (...)` or `HTTP 401` came out as `[REDACTED]`.
+- `contact`, `favorite-lead`, `profile-name`, `seller-type`, `email-verify-request` and `logout` no longer accept a `--data` they ignored.
+- A block that says `Retry-After: 0` (or a date already past) still starts a cool-down of one minute at least (it was one second).
 - A message that only carries a photo or a file shows it: `attachments` (type, url, name) in `chat`, `[image]` as `last` in `inbox` and `chats`. It read as an empty message.
 - Messages, titles and descriptions are printed as written: "card: 128GB" came out as "card: [REDACTED]". Tokens and session values stay hidden.
 - `listing show`, `edit`, `delete`, `photo-add` and `photo-delete` with an exact id stop at the page that has the ad, and the read-back after a delete reads only that status: up to four paced requests less.

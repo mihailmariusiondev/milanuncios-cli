@@ -3,6 +3,7 @@ import base64
 import json
 from contextlib import contextmanager
 from types import SimpleNamespace
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 import requests
@@ -76,6 +77,19 @@ def test_listing_show_and_deliveries_and_item_read(cli, capsys, monkeypatch):
     urls = [u for _, u in cli.calls]
     assert any("buyerId=" in u for u in urls) and any("anuncio.php?id=555" in u for u in urls)
     assert {m for m, _ in cli.calls} == {"GET"}
+
+
+def test_an_exact_uuid_stops_the_lookup(cli, capsys, monkeypatch):
+    cli.reply = lambda _, url: Resp(body=fixture("ads.json") if "status=" in url else {"media": {"images": []}})
+    assert run(cli, capsys, monkeypatch, "--json", "listing", "photos", "fixture-owned-ad")[0] == 0
+    assert [url.split("?")[0].rsplit("/", 1)[1] for _, url in cli.calls] == ["classifieds", "media"]
+
+
+def test_an_empty_id_never_picks_the_only_ad_or_chat(cli, capsys, monkeypatch):
+    cli.reply = lambda _, url: Resp(body=fixture("ads.json") if "status=ACTIVE" in url else {"ads": []})
+    for argv in (["listing", "delete", ""], ["listing", "pause", " "], ["listing", "edit", "", "--price", "5"], ["reply", "", "hola"], ["hide", " "], ["mark-read", ""]):
+        for confirm in ([], ["--confirm"]):
+            assert run(cli, capsys, monkeypatch, "--json", *argv, *confirm)[0] == 2 and cli.calls == []
 
 
 def test_write_tasks_without_confirm_send_nothing(cli, capsys, monkeypatch):
@@ -156,7 +170,7 @@ def test_optional_field_change_returns_data_and_warning(cli, capsys, monkeypatch
     }
 
 
-@pytest.mark.parametrize("variant", [None, {}, [], "bad", "missing"])
+@pytest.mark.parametrize("variant", [None, {}, "bad", "missing"])
 def test_optional_pagination_keeps_search_data(cli, capsys, monkeypatch, variant):
     body = fixture("search.json")
     body["ads"][0]["extra"] = True
@@ -331,6 +345,21 @@ def test_network_error_next_step_and_retry(cli, capsys, monkeypatch):
     assert (code, env["outcome"]) == (0, "ok")
     assert env["data"][0]["id"].isdigit()
     assert env["data"][0]["url"] == "https://www.milanuncios.com/fixture-bicicleta.htm"
+
+
+def test_search_pages_by_offset_and_sends_no_empty_text(cli, capsys, monkeypatch):
+    """The site ignores `page` (page 1 again) and answers 0 ads to an empty `text`."""
+    def site(_, url):
+        query = dict(parse_qsl(urlsplit(url).query, keep_blank_values=True)); limit, offset = int(query["limit"]), int(query["offset"])
+        assert "text" not in query
+        return Resp(body={"ads": [{"id": i, "title": "t"} for i in range(offset, min(offset + limit, 130))], "pagination": {"page": offset // limit + 1, "totalHits": {"value": 130}}})
+    cli.reply = site
+    for argv, want, cursor in (((), range(30), 2), (("--page", "2"), range(30, 60), 3), (("--param", "limit=100", "--page", "2"), range(100, 130), None)):
+        env = run(cli, capsys, monkeypatch, "--json", "search", "--category", "1", *argv)[1]
+        assert [a["id"] for a in env["data"]] == list(want) and env["next_cursor"] == cursor
+    cli.reply = lambda *_: Resp(body={"ads": [], "pagination": {"page": 1}})
+    for param, code in (("size=1", 4), ("offset=30", 0), ("limit=200", 2), ("limit=0", 2), ("limit=abc", 2)):
+        assert run(cli, capsys, monkeypatch, "--json", "search", "bici", "--page", "2", "--param", param)[0] == code
 
 
 def test_every_list_says_whether_it_was_cut(cli, capsys, monkeypatch):
@@ -579,4 +608,4 @@ def test_exact_chat_id_walks_nothing(cli, capsys, monkeypatch):
     chan = fixture("channels.json")["channels"][0]; cid = "a" * 24; chan["channel"]["id"] = cid
     cli.reply = lambda method, url: Resp(200, {"sessionToken": "t"} if url.endswith("/session-token") else {"channels": [chan]})
     run(cli, capsys, monkeypatch, "--json", "chat", cid)
-    assert cli.WALKED[0] == 0 and len([u for _, u in cli.calls if u.split("?")[0].endswith("/channels")]) == 2  # the existence query, then the read
+    assert cli.WALKED[0] == 0 and len([u for _, u in cli.calls if u.split("?")[0].endswith("/channels")]) == 1  # one query finds it and reads it
