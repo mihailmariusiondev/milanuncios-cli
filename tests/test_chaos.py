@@ -154,6 +154,7 @@ def test_a_change_accepted_but_not_shown_is_unconfirmed(cli, capsys, monkeypatch
             wrote.append(method)
             return Resp()
         if wrote and after == "blocked": return Resp(403)
+        if url.endswith("/media"): return Resp(body={"media": {"images": []}})
         return Resp(body={"ads": []} if "status=ACTIVE" not in url or wrote and after == "gone" else ads)
     cli.reply = reply
     code, env = run(cli, capsys, monkeypatch, "--json", *argv, "--confirm")

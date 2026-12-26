@@ -62,7 +62,7 @@ def test_listing_edit_on_an_ad_without_price_or_condition(cli, capsys, monkeypat
             sent.append(kw["json"]); ad["description"] = kw["json"]["description"]
         return real(s, method, *args, **kw)
     monkeypatch.setattr(cli, "gw", gw)
-    cli.reply = lambda method, url: Resp(200, ads if method != "GET" or "status=ACTIVE" in url else {"ads": []})
+    cli.reply = lambda method, url: Resp(200, {"media": {"images": []}} if url.endswith("/media") else ads if method != "GET" or "status=ACTIVE" in url else {"ads": []})
     code, env = run(cli, capsys, monkeypatch, "--json", "listing", "edit", "910030001", "--description", "new", "--confirm")
     assert (code, env["outcome"]) == (0, "ok"), env
     assert len(sent) == 1 and sent[0]["description"] == "new" and sent[0]["title"] == ad["title"] and not {"price", "itemCondition"} & set(sent[0])
@@ -70,20 +70,21 @@ def test_listing_edit_on_an_ad_without_price_or_condition(cli, capsys, monkeypat
 
 @pytest.mark.parametrize("lost", [False, True])
 def test_listing_edit_keeps_the_photos(cli, capsys, monkeypatch, lost):
-    """The PUT replaces the ad: without its photos they went, and the edit still said ok."""
+    """The PUT replaces the ad: without its photos they went, and the edit still said ok. The ads list may not show them yet: the media route does."""
     ads, sent = fixture("ads.json"), []
+    media = {"images": [{"id": "b", "sorting": 2}, {"id": "a", "sorting": 1}]}
     ad = ads["ads"][0]
-    ad.update(location={"locality": {"id": 1}, "province": {"id": 1}}, description="old", category=254, media={"images": [{"id": "b", "sorting": 2}, {"id": "a", "sorting": 1}]})
+    ad.update(location={"locality": {"id": 1}, "province": {"id": 1}}, description="old", category=254, media={"images": []})
     monkeypatch.setattr(cli.time, "sleep", lambda _: None)
     real = cli.gw
 
     def gw(s, method, *args, **kw):
         if method == "PUT":
             sent.append(kw["json"]); ad["description"] = "new"
-            ad["media"] = {"images": [] if lost else kw["json"].get("images", {}).get("images", [])}
+            media["images"] = [] if lost else kw["json"].get("images", {}).get("images", [])
         return real(s, method, *args, **kw)
     monkeypatch.setattr(cli, "gw", gw)
-    cli.reply = lambda method, url: Resp(200, ads if method != "GET" or "status=ACTIVE" in url else {"ads": []})
+    cli.reply = lambda method, url: Resp(200, {"media": media} if url.endswith("/media") else ads if method != "GET" or "status=ACTIVE" in url else {"ads": []})
     code, env = run(cli, capsys, monkeypatch, "--json", "listing", "edit", "910030001", "--description", "new", "--confirm")
     assert sent[0]["images"] == {"images": [{"id": "a", "sorting": 1}, {"id": "b", "sorting": 2}]}
     assert (code == 0) != lost and (not lost or "photos" in env["error"]["message"]), env
@@ -574,7 +575,7 @@ def test_the_read_back_asks_first_for_the_status_the_ad_should_have(cli, capsys,
         if method == "PUT":
             wrote.append(kw["json"]); ad.update({k: v for k, v in kw["json"].items() if k in ("title", "price")}, status=after)
             return Resp()
-        if "status=" not in url: return Resp()
+        if "status=" not in url: return Resp(body={"media": {"images": []}})
         status = parse_qsl(urlsplit(url).query)[-1][1]
         if wrote: read.append(status)
         return Resp(body={"ads": [ad] if ad["status"].startswith(status) else []})
