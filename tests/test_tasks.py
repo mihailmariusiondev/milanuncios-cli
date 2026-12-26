@@ -48,6 +48,26 @@ def test_listing_write_verbs_preview(cli, capsys, monkeypatch, argv, method, tai
     assert cli.calls == []
 
 
+def test_listing_edit_on_an_ad_without_price_or_condition(cli, capsys, monkeypatch):
+    """A service ad has neither field: the edit sends neither, and the read-back does not ask for them."""
+    ads, sent = fixture("ads.json"), []
+    ad = ads["ads"][0]
+    ad.pop("price"); ad.pop("itemCondition", None)
+    ad.update(location={"locality": {"id": 1}, "province": {"id": 1}}, description="old", category=254)
+    monkeypatch.setattr(cli.time, "sleep", lambda _: None)
+    real = cli.gw
+
+    def gw(s, method, *args, **kw):
+        if method == "PUT":
+            sent.append(kw["json"]); ad["description"] = kw["json"]["description"]
+        return real(s, method, *args, **kw)
+    monkeypatch.setattr(cli, "gw", gw)
+    cli.reply = lambda method, url: Resp(200, ads if method != "GET" or "status=ACTIVE" in url else {"ads": []})
+    code, env = run(cli, capsys, monkeypatch, "--json", "listing", "edit", "910030001", "--description", "new", "--confirm")
+    assert (code, env["outcome"]) == (0, "ok"), env
+    assert len(sent) == 1 and sent[0]["description"] == "new" and sent[0]["title"] == ad["title"] and not {"price", "itemCondition"} & set(sent[0])
+
+
 def test_listing_create_preview_is_network_free(cli, capsys, monkeypatch, tmp_path):
     photo = tmp_path / "a.jpg"; photo.write_bytes(b"x")
     code, env = run(cli, capsys, monkeypatch, "--json", "listing", "create", "--category", "1", "--title", "t", "--description", "d" * 20, "--price", "5", "--condition", "NEW", "--photo", str(photo))

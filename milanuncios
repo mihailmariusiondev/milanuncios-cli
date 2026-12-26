@@ -804,11 +804,11 @@ def editable(row, what):
 def ad_body(s, ad_id, row, a):
     """Body of POST /api/v2/classifieds and PUT /api/v2/classifieds/{uuid}: the shape the web form sends (captured live)."""
     loc = dict(row["location"]); loc = {"locality": {"id": loc["locality"]["id"]}, "province": {"id": loc["province"]["id"]}, **({"geoLocation": loc["geoLocation"]} if loc.get("geoLocation") else {}), **({"street": loc["street"]} if loc.get("street") else {})}
-    b = {"adId": ad_id, "userId": s.uid, "category": row["category"], "transactionType": row.get("transactionType", "OFFER"), "title": row["title"], "description": row["description"], "price": row["price"],
-         "location": loc, "packageWeight": a.weight or row.get("packageWeight") or "NONE", "itemCondition": row.get("itemCondition", "BRAND_NEW")}
+    b = {"adId": ad_id, "userId": s.uid, "category": row["category"], "transactionType": row.get("transactionType", "OFFER"), "title": row["title"], "description": row["description"],
+         "location": loc, "packageWeight": a.weight or row.get("packageWeight") or "NONE", **{k: row[k] for k in ("price", "itemCondition") if k in row}}  # a service ad has neither
     for k, v in (("title", a.title), ("description", a.description), ("price", a.price), ("itemCondition", a.condition), ("category", a.category)):
         if v is not None: b[k] = v
-    if b["price"] is not None and float(b["price"]) == int(float(b["price"])): b["price"] = int(float(b["price"]))
+    if b.get("price") is not None and float(b["price"]) == int(float(b["price"])): b["price"] = int(float(b["price"]))
     return b
 
 
@@ -820,10 +820,10 @@ def ad_edit(s, args):
     row = own_ad(s, args.id); editable(row, "ad-edit")
     body = ad_body(s, row["id"], row, args)
     gw(s, "PUT", "classifieds", f"/api/v2/classifieds/{row['id']}", json=body, write=True)
-    same = lambda k: float(back[k]) == float(body[k]) if k == "price" else str(back.get(k)).strip().lower() == str(body[k]).strip().lower()  # the site upper-cases titles
+    same = lambda k: float(back.get(k, -1)) == float(body[k]) if k == "price" else str(back.get(k)).strip().lower() == str(body[k]).strip().lower()  # the site upper-cases titles
     for _ in range(5):  # the listing lags the write by a few seconds
         time.sleep(3); back = own_ad(s, row["id"])
-        bad = [k for k in ("title", "description", "price", "itemCondition", "category") if not same(k)]
+        bad = [k for k in ("title", "description", "price", "itemCondition", "category") if k in body and not same(k)]
         if not bad: break
     if bad: raise CliError(f"edit returned 2xx but the ad does not show the new {', '.join(bad)}", 4)
     done(f"ad-edit {row.get('legacyId')}: ok", id=row["id"])
