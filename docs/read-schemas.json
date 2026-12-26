@@ -135,12 +135,6 @@
                 "integer",
                 "null"
               ]
-            },
-            "price": {
-              "type": [
-                "number",
-                "null"
-              ]
             }
           }
         }

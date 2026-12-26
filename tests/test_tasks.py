@@ -68,6 +68,27 @@ def test_listing_edit_on_an_ad_without_price_or_condition(cli, capsys, monkeypat
     assert len(sent) == 1 and sent[0]["description"] == "new" and sent[0]["title"] == ad["title"] and not {"price", "itemCondition"} & set(sent[0])
 
 
+@pytest.mark.parametrize("lost", [False, True])
+def test_listing_edit_keeps_the_photos(cli, capsys, monkeypatch, lost):
+    """The PUT replaces the ad: without its photos they went, and the edit still said ok."""
+    ads, sent = fixture("ads.json"), []
+    ad = ads["ads"][0]
+    ad.update(location={"locality": {"id": 1}, "province": {"id": 1}}, description="old", category=254, media={"images": [{"id": "b", "sorting": 2}, {"id": "a", "sorting": 1}]})
+    monkeypatch.setattr(cli.time, "sleep", lambda _: None)
+    real = cli.gw
+
+    def gw(s, method, *args, **kw):
+        if method == "PUT":
+            sent.append(kw["json"]); ad["description"] = "new"
+            ad["media"] = {"images": [] if lost else kw["json"].get("images", {}).get("images", [])}
+        return real(s, method, *args, **kw)
+    monkeypatch.setattr(cli, "gw", gw)
+    cli.reply = lambda method, url: Resp(200, ads if method != "GET" or "status=ACTIVE" in url else {"ads": []})
+    code, env = run(cli, capsys, monkeypatch, "--json", "listing", "edit", "910030001", "--description", "new", "--confirm")
+    assert sent[0]["images"] == {"images": [{"id": "a", "sorting": 1}, {"id": "b", "sorting": 2}]}
+    assert (code == 0) != lost and (not lost or "photos" in env["error"]["message"]), env
+
+
 def test_listing_create_preview_is_network_free(cli, capsys, monkeypatch, tmp_path):
     photo = tmp_path / "a.jpg"; photo.write_bytes(b"x")
     code, env = run(cli, capsys, monkeypatch, "--json", "listing", "create", "--category", "1", "--title", "t", "--description", "d" * 20, "--price", "5", "--condition", "NEW", "--photo", str(photo))
