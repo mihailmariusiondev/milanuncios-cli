@@ -560,6 +560,11 @@ def _send(s, method, url, **kw):
     return data
 
 
+def path_id(v):
+    """An id as one segment of a path: `1/..` or `1?x=1` never changes the route. main() refuses `.` and `..`, which no quoting protects."""
+    return urllib.parse.quote(str(v), safe="")
+
+
 def gw(s, method, service, path, **kw):
     kw["headers"] = {**s.hdr, **kw.get("headers", {})}
     return send(s, method, f"{GWS[service]}{path}", **kw)
@@ -662,7 +667,7 @@ def me(s, args):
 
 
 def profile(s, args):
-    p = gw(s, "GET", "userprofiles", f"/v1/users/{args.id}/profiles/public")
+    p = gw(s, "GET", "userprofiles", f"/v1/users/{path_id(args.id)}/profiles/public")
     out(p, [f"{p.get('name')} ({p['id']}) {p.get('sellerType')} since {p.get('memberSince')} {p.get('location', {}).get('city')}"])
 
 
@@ -1080,7 +1085,7 @@ def favorites(s, args):
 
 def favorite_set(s, args):
     if args.cmd == "favorite": gw(s, "POST", "personalisation", f"/v1/users/{s.uid}/favorites", json={"adId": args.id}, write=True)
-    else: gw(s, "DELETE", "personalisation", f"/v1/users/{s.uid}/favorites/{args.id}", write=True)
+    else: gw(s, "DELETE", "personalisation", f"/v1/users/{s.uid}/favorites/{path_id(args.id)}", write=True)
     done(f"{args.cmd} {args.id}: ok", id=args.id)
 
 
@@ -1097,20 +1102,20 @@ def search_save(s, args):
               **({"location": {"province": {"id": args.province}}} if args.province else {}), **target}
         body = {"status": "ACTIVE", "search": args.text, "channels": [c for c, on in (("EMAIL", args.email), ("PUSH", args.push)) if on] or ["EMAIL", "PUSH"], "title": args.title or args.text.capitalize(), "targeting": tg}
         r = gw(s, "POST", "userprofiles", f"/api/v2/users/{s.uid}/savedsearches", json=body, write=True)
-    elif args.cmd == "search-delete": r = gw(s, "DELETE", "userprofiles", f"/api/users/{s.uid}/savedsearches/{args.id}", write=True)  # unversioned path, as the web bundle does (v1 answers 405)
+    elif args.cmd == "search-delete": r = gw(s, "DELETE", "userprofiles", f"/api/users/{s.uid}/savedsearches/{path_id(args.id)}", write=True)  # unversioned path, as the web bundle does (v1 answers 405)
     elif DRY:
-        preview(f"PUT {GWS['userprofiles']}{base}/{args.id} " + json.dumps({**({"title": args.title} if args.title else {}), **({"status": args.status} if args.status else {}), "<channels, search, targeting>": "current values, read when executing"}, ensure_ascii=False)); return done("")
+        preview(f"PUT {GWS['userprofiles']}{base}/{path_id(args.id)} " + json.dumps({**({"title": args.title} if args.title else {}), **({"status": args.status} if args.status else {}), "<channels, search, targeting>": "current values, read when executing"}, ensure_ascii=False)); return done("")
     else:
-        cur = gw(s, "GET", "userprofiles", f"{base}/{args.id}")
+        cur = gw(s, "GET", "userprofiles", f"{base}/{path_id(args.id)}")
         cur = {k: v for k, v in cur.items() if k in ("channels", "status", "search", "title", "targeting")}
         if args.title: cur["title"] = args.title
         if args.status: cur["status"] = args.status
-        r = gw(s, "PUT", "userprofiles", f"{base}/{args.id}", json=cur, write=True)
+        r = gw(s, "PUT", "userprofiles", f"{base}/{path_id(args.id)}", json=cur, write=True)
     done(f"{args.cmd}: ok", response=r)
 
 
 def saved_searches(s, args):
-    out(gw(s, "GET", "userprofiles", f"/api/v1/users/{s.uid}/savedsearches" + (f"/{args.id}" if args.id else "")))
+    out(gw(s, "GET", "userprofiles", f"/api/v1/users/{s.uid}/savedsearches" + (f"/{path_id(args.id)}" if args.id else "")))
 
 
 def personal(s, args):
@@ -1294,7 +1299,7 @@ def chat_state(s, args):
         return done("")
     st = stream_session(s)
     if c == "delete-message":
-        send(st, "DELETE", f"{STREAM}/messages/{args.id}", write=True)
+        send(st, "DELETE", f"{STREAM}/messages/{path_id(args.id)}", write=True)
         return done(f"deleted message {args.id}", id=args.id)
     cid = resolve(st, args.id, hidden=(c == "show"))["channel"]["id"]
     send(st, "POST", f"{STREAM}/channels/messaging/{cid}/{ep}", json={}, write=True)
@@ -1390,7 +1395,7 @@ def gated_write(s, args):
     except ValueError: raise CliError("--data is not valid JSON", 2)
     if args.cmd == "email-verify" and (not isinstance(data, dict) or not isinstance(data.get("token"), str) or not data["token"].strip()):
         raise CliError('email-verify needs a non-empty "token" in its stdin JSON object', 2)
-    r = gw(s, method, svc, path.format(me=s.uid, id=getattr(args, "id", "")), json=data, write=True)
+    r = gw(s, method, svc, path.format(me=s.uid, id=path_id(getattr(args, "id", ""))), json=data, write=True)
     done(f"{args.cmd}: ok", response=r)
 
 
@@ -1778,7 +1783,7 @@ def main():
                 return (emit(data=HELP) if JSON else print(*(f"{n:<44} {h}" for n, h in HELP.items()), "", "run one as `milanuncios api NAME ...` or `milanuncios NAME ...`; arguments: `milanuncios NAME --help`", sep="\n")) or 0  # help, not data to redact
         ARGV[:] = argv; args = p.parse_args(argv); DRY, JSON = args.dry_run or not args.confirm, args.json
         ACTIVE_COMMAND = args.task_name
-        if any(isinstance(v := getattr(args, k, None), str) and not v.strip() for k in ("id", "like", "ad", "owner")): raise CliError("empty id: pass an id or a part of the title or name", 2)  # it is a part of every title: it picked the only ad or chat
+        if any(isinstance(v, str) and re.fullmatch(r"[\s.]*", v) for v in (*(getattr(args, k, None) for k in ("id", "like", "ad", "owner")), *getattr(args, "ids", ()))): raise CliError("not an id: pass an id or a part of the title or name", 2)  # it is a part of every title: it picked the only ad or chat; dots climb the path
         read = args.fn in (table_read, search) or (args.fn is action and ACTIONS[args.cmd][3] == "live")
         if not read and (opt := argv_secret(args)):  # process arguments are visible to every local user and land in shell history
             raise CliError(f"{opt} carries a secret-looking key or value; refused", 2, hint="pass the JSON body with --data-stdin (auth comes from the cookie jar and the credential variables, never from argv)")

@@ -112,6 +112,27 @@ def test_an_empty_id_never_picks_the_only_ad_or_chat(cli, capsys, monkeypatch):
             assert run(cli, capsys, monkeypatch, "--json", *argv, *confirm)[0] == 2 and cli.calls == []
 
 
+def test_an_id_never_changes_the_route(cli, capsys, monkeypatch):
+    cli.reply = lambda _, url: Resp(body={"sessionToken": "synthetic"} if url.endswith("/session-token") else {})
+    commands = (["profile"], ["item"], ["unfavorite"], ["saved-searches"], ["search-delete"], ["search-update", "--title", "t"], ["delete-message"], ["c2b-offer-update", "--data", "{}"],
+                ["products-classifieds-renew-post"], ["addetail-classifieds"])
+    for name, *rest in commands:
+        for bad in ("", ".", "..", " . ", "\t", "\n", "\u00a0"):
+            assert run(cli, capsys, monkeypatch, "--json", name, bad, *rest, "--confirm")[0] == 2 and cli.calls == [], (name, bad)
+        for odd, quoted in (("1/..", "1%2F.."), ("%2e%2e", "%252e%252e"), ("1?x=1", "1%3Fx%3D1")):
+            env = run(cli, capsys, monkeypatch, "--json", name, odd, *rest)[1]
+            urls = [r["url"] for r in (env.get("data") or {}).get("requests", [])] if env["outcome"] == "preview" else [u for _, u in cli.calls]
+            run(cli, capsys, monkeypatch, "--json", name, odd, *rest, "--confirm")
+            urls += [u for _, u in cli.calls if not u.endswith(("/token", "/session-token"))]; cli.calls.clear()
+            assert len(urls) > 1 and all(quoted in u and requests.Request("GET", u).prepare().url == u for u in urls), (name, urls)
+
+
+def test_a_title_with_slashes_or_dots_still_names_an_ad_or_a_chat(cli, capsys, monkeypatch):
+    ads, chats = fixture("ads.json"), fixture("channels.json")
+    ads["ads"][0]["title"] = "Mesa 1/2 ... roble"; chats["channels"][0]["channel"]["extra_data"]["name"] = "Mesa 1/2 ... roble"
+    cli.reply = lambda _, url: Resp(body=ads if "status=ACTIVE" in url else {"ads": []} if "status=" in url else {"sessionToken": "synthetic"} if url.endswith("/session-token") else chats)
+    assert run(cli, capsys, monkeypatch, "--json", "listing", "show", "1/2 ...")[1]["data"]["ad"]["legacyId"] == 910030001
+    assert run(cli, capsys, monkeypatch, "--json", "chat", "1/2 ...")[1]["data"]["id"] == "fixture-thread"
 def test_write_tasks_without_confirm_send_nothing(cli, capsys, monkeypatch):
     for argv in (["reply", "fixture-thread", "hola"], ["contact", "555", "hola, sigue disponible?"], ["favorite", "555"], ["search-save", "bici", "--category", "507", "--province", "28"], ["mark-read", "fixture-thread"], ["hide", "fixture-thread"]):
         code, env = run(cli, capsys, monkeypatch, "--json", *argv)
