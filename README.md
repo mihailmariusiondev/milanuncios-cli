@@ -63,7 +63,7 @@ Find and buy:
 
 Chats:
   inbox [--unread] [-n N] [--page P]
-      my chats with the unread total; ids for chat/reply
+      one page of my chats with its unread messages counted; ids for chat/reply
   chat CONVERSATION [-n N]
       messages of one chat (id, or part of the ad title or person)
   reply CONVERSATION "TEXT" [--attach FILE]

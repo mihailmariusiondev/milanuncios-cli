@@ -8,7 +8,7 @@ Use the installed `milanuncios` command. `milanuncios --help` lists the task com
 
 ## Task commands first
 
-- Inbox: `milanuncios --json inbox --unread` (unread total plus the chats), then `chat CONVERSATION -n 20`; `reply CONVERSATION "TEXT"` previews the message (quote the text). `chats` and `chat` keep their stable keys for scripts.
+- Inbox: `milanuncios --json inbox --unread` (`unread` and the chats cover only the page read: `-n`, `--page`; `truncated` says there are more), then `chat CONVERSATION -n 20`; `reply CONVERSATION "TEXT"` previews the message (quote the text). `chats` and `chat` keep their stable keys for scripts.
 - My ads: `listings` (or `listings --status PAUSED`) shows uuid and legacy id; `listing show AD_ID` is the ad (photos in `ad.media.images`); `listing stats AD_ID` its views, favourites and shares; `listing renew AD_ID` previews the web's «renovar» (a write). Changes: `listing edit AD_ID --price 90` (other fields keep their value), `listing pause|resume|reserve|unreserve|delete AD_ID`, `listing photo-add|photo-delete`. AD_ID is the legacy id, the uuid or a unique part of the title.
 - New ad: `listing options --category phones/BRAND`, then `listing create ... --photo ...` as a preview (it prints `content_sha256`), then once `--confirm --approval-digest <content_sha256>`.
 - Buying: `search TEXT --max-price N`, `item AD_ID` (public detail), `profile USER_ID`, `favorites`, `saved-searches`, `contact AD_ID "TEXT"` (first message to a seller, a write).

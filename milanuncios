@@ -1189,12 +1189,12 @@ def chats(s, args):
 
 
 def inbox_task(s, args):
-    """Task: one inbox page with the unread total; --unread keeps only chats with unread messages."""
+    """Task: one inbox page and how many unread messages that page holds (never the whole inbox); --unread keeps only its chats with unread messages."""
     st = stream_session(s); rows = chat_rows(st, inbox(st, args.limit, False, (args.page - 1) * args.limit))
     shown = [r for r in rows if r["unread"] or not args.unread]
     more = args.page + 1 if len(rows) >= args.limit else None
     out({"unread": sum(r["unread"] for r in rows), "chats": shown, "truncated": more is not None, "next_cursor": more}, [f"{'*' if r['unread'] else ' '} {r['id']}  {r['last_at']}  {r['with'][:18]:<18} | {r['ad'][:40]:<40} | {r['last_from']}: {r['last'][:60]!r}" for r in shown]
-        + [f"{sum(r['unread'] for r in rows)} unread messages, {len(shown)} chats shown (page {args.page})"], next_page=more)
+        + [f"{sum(r['unread'] for r in rows)} unread messages on page {args.page}, {len(shown)} of its chats shown"], next_page=more)
 
 
 def chat_rows(st, channels):
@@ -1691,7 +1691,7 @@ for _n, (_m, _svc, _r, _mode) in ACTIONS.items():
 
 
 # --- task layer: the front door (same names as wallapop-cli where the job is the same).
-q = paged(add("inbox", inbox_task, "my chats, newest first, with the unread total", "chat", parent=sub), 30); q.add_argument("--unread", action="store_true", help="only chats with unread messages")
+q = paged(add("inbox", inbox_task, "my chats, newest first, with the unread messages of the page read (-n, --page)", "chat", parent=sub), 30); q.add_argument("--unread", action="store_true", help="only the chats of that page with unread messages")
 q = add("item", table_read, "full public detail of any ad (numeric id from search)", parent=sub, cmd="vip-ad"); q.add_argument("id"); q.set_defaults(param=[])
 add("deliveries", deliveries, "my Milanuncios Express shipments as seller (--buyer: as buyer)", parent=sub).add_argument("--buyer", action="store_true", help="shipments I am receiving as buyer")
 lsub = sub.add_parser("listing", description="one of my ads: show, stats, photos, edit, renew, pause, resume, reserve, unreserve, delete, photo-add, photo-delete, options, create").add_subparsers(dest="verb", required=True, metavar="VERB")
@@ -1716,7 +1716,7 @@ TASK_GROUPS = (
                       ("favorites", "my favourite ads"), ("favorite AD_ID", "add an ad to my favourites"), ("unfavorite AD_ID", "remove an ad from my favourites (Spanish: quitar de favoritos)"),
                       ("saved-searches", "my saved search alerts"), ("search-save TEXT --category ID [--province ID]", "save a search alert (the site requires a category for keyword alerts)"), ("search-delete SEARCH_ID", "delete a saved search"),
                       ("contact AD_ID TEXT", "first message to a seller about an ad (starts the chat)"))),
-    ("Chats", (("inbox [--unread] [-n N] [--page P]", "my chats with the unread total; ids for chat/reply"), ("chat CONVERSATION [-n N]", "messages of one chat (id, or part of the ad title or person)"),
+    ("Chats", (("inbox [--unread] [-n N] [--page P]", "one page of my chats with its unread messages counted; ids for chat/reply"), ("chat CONVERSATION [-n N]", "messages of one chat (id, or part of the ad title or person)"),
                ("reply CONVERSATION \"TEXT\" [--attach FILE]", "send a message (and one jpg, png, gif or pdf) and read it back (quote the text)"), ("mark-read CONVERSATION", "mark a chat as read (sends the read receipt)"),
                ("hide CONVERSATION", "hide a chat from my inbox"), ("show CONVERSATION", "show a hidden chat again"),
                ("blocked", "users I blocked in the chat"), ("block USER_ID | unblock USER_ID", "block or unblock a chat counterpart (the numeric id in `inbox` `with`)"))),

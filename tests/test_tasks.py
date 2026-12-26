@@ -81,6 +81,8 @@ def test_inbox_composes_unread_total_and_filter(cli, capsys, monkeypatch):
     cli.reply = lambda method, url: Resp(200, {"sessionToken": "synthetic"} if url.endswith("/session-token") else fixture("channels.json"))
     code, env = run(cli, capsys, monkeypatch, "--json", "inbox", "--unread")
     assert code == 0 and env["data"]["unread"] == 1 and env["data"]["chats"][0]["id"] == "fixture-thread"
+    monkeypatch.setattr("sys.argv", ["milanuncios", "inbox", "--page", "2"])
+    assert cli.main() == 0 and "1 unread messages on page 2, 1 of its chats shown" in capsys.readouterr().out
     code, env = run(cli, capsys, monkeypatch, "--json", "chats")
     assert isinstance(env["data"], list) and set(env["data"][0]) == {"id", "with", "ad", "unread", "last_at", "last_from", "last", "last_id"}
 
