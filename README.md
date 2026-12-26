@@ -192,13 +192,13 @@ Exit codes (family table of 28/11/2026, also in `doctor --json` `data.exit_codes
 
 The named task routes with a schema in `docs/read-schemas.json` validate every JSON response before parsing it. A missing or changed required field returns exit 4 with `outcome: "drift"` and the command and field path. A changed optional field adds a warning when the command can still return data. Advanced routes without a schema retain their existing behavior.
 
-`milanuncios --json drift` is offline. It compares commands that use a fixed route with `docs/inventory.tsv` and checks that a saved search response shape exists. A mismatch is `data.drift: true`. Missing or empty reference files cause exit 1. `drift --live` (two paced anonymous GETs) compares the home page's `main.*.js` and webpack chunk map with the last one seen (stored in the state dir) and the key shape of a public `search` with `docs/drift-shape.json` (missing snapshot keys outside the task schema are listed as optional); a home page without its bundle markers is also `data.drift: true` (not an upstream error); Required search fields are checked by the task schema before the shape comparison. `data.drift` true means rebuild the inventory (`tools/fetch-bundles.py ma DIR`, then COVERAGE.md "Reproduce"). `drift --live --record` rewrites the reference after a deliberate update.
+`milanuncios --json drift` is offline. It compares commands that use a fixed route with `docs/inventory.tsv` and checks that a saved search response shape exists. A mismatch is `data.drift: true`. Missing or empty reference files cause exit 1. `drift --live` (two paced anonymous GETs) compares the home page's `main.*.js` and webpack chunk map with the last one seen (stored in the state dir) and the key shape of a public `search` with `docs/drift-shape.json` (missing snapshot keys outside the task schema are listed as optional); a home page without its bundle markers is also `data.drift: true` (not an upstream error); Required search fields are checked by the task schema before the shape comparison. `data.drift` true means update the inventory ([how](COVERAGE.md#when-the-site-changes)). `drift --live --record` rewrites the reference after a deliberate update.
 
 ## Writes are previews until `--confirm`
 Every write (listing changes, favourites, saved searches, `hide/show`, `mark-read`, `delete-message`, `reply`, profile and identity changes, generated action writes) prints its method, full URL (query included) and whole body (form fields and file names for uploads) and sends nothing (`outcome: "preview"`, `data.requests[]`); secret fields show as `[REDACTED]`, and the session headers (cookies, `X-MA-*`) are added only when executing. Previews are network-free and need no login or Chrome profile (a placeholder stands in for your user id): no Stream session, no lookup read; values only a read can supply print as `<legacy-id-of:KEY>` or "read when executing". Only `--confirm` sends; `--dry-run` forces the preview and wins. `activate` and `ad-create --confirm` publish publicly: approve that exact content first.
 
 ## Endpoint commands
-`docs/inventory.tsv` maps commands to the service routes they use. Generated commands in `docs/actions.tsv` accept `milanuncios api NAME [ID...] [--param K=V] [--data JSON]`. Writes preview unless `--confirm`. Run `milanuncios api --help` for the advanced inventory.
+`docs/inventory.tsv` maps commands to the service routes they use. Generated commands (its column `api`) accept `milanuncios api NAME [ID...] [--param K=V] [--data JSON]`. Writes preview unless `--confirm`. Run `milanuncios api --help` for the advanced inventory.
 
 Secrets never go in process arguments: a write whose `--data`, `--param`, `--target` or `--attr` carries a secret-looking key (password, token, authorization, cookie, secret, card, cvv, iban, api_key, at any JSON depth) or a bearer/JWT value is refused with exit 2 before anything is built. Pipe such a body with `--data-stdin` (every `--data` write accepts it). `email-verify` requires its verification token in a JSON object on stdin.
 
@@ -207,8 +207,6 @@ Ad ids: `ads` shows the uuid and the legacy id; management commands take the leg
 ## Checks (no network unless stated)
 
 `milanuncios selftest` checks diagnostics, drift references and offline previews. `milanuncios selftest --live` checks the read tasks, discovers IDs from search, your listings and inbox, and uses the shared request clock. It stops probing on a service block and returns a nonzero exit when any check fails. Use `--json` for per-command results (`data.checks` on success, `checks` alongside the failure envelope).
-- `uv run --with requests --with yt-dlp python tools/probe-contracts.py ./milanuncios > docs/contracts.tsv` : the requests every hand-written command really sends (what `docs/inventory.tsv` trusts).
-- `uv run --with requests --with yt-dlp python tools/probe-contracts.py ./milanuncios --secrets` : leak test, exit 1 if a synthetic token/password reaches any output, preview or error (dry-run and live, HTTP 200 and 500, text and `--json`).
 
 ## Publish one ad
 
@@ -220,7 +218,7 @@ Uploads use the web widget's 1080px bound, JPEG quality .8 and original aspect r
 
 ## Tests and packaging
 
-Run `uv run --locked pytest` for the offline tests. The wheel includes the CLI and the files used for route and response validation. See [Route coverage](COVERAGE.md) for regeneration.
+Run `uv run --locked pytest` for the offline tests. The wheel includes the CLI and the files used for route and response validation. See [Coverage](COVERAGE.md) for the routes.
 
 ## Release
 

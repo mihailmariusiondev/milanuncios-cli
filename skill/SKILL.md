@@ -28,7 +28,7 @@ Use the installed `milanuncios` command. `milanuncios --help` lists the task com
 - `search TEXT`, `profile ID` and `item AD_ID` work logged out. Everything about the account (`me`, `listings`, `inbox`, `chat`, `favorites`, `saved-searches`) needs the login (exit 3 otherwise).
 - `ads` shows uuid and legacy id; management commands accept the legacy id, the uuid or a unique title fragment. `chats`, and `data.chats` of `inbox`, have the keys `id, with, ad, unread, last_at, last_from, last, last_id`; `chat` has `id, with, ad, messages`.
 - `request SERVICE PATH` is a GET-only escape hatch; named reads (`milanuncios api --help | grep NAME`) come first.
-- `milanuncios --json drift --live` says whether the web bundle changed since the last check or the search shape differs from the saved reference; on drift rebuild the inventory (COVERAGE.md) before trusting old routes.
+- `milanuncios --json drift --live` says whether the web bundle changed since the last check or the search shape differs from the saved reference; on drift update the inventory (COVERAGE.md) before trusting old routes.
 
 ## Writes are previews until `--confirm`
 

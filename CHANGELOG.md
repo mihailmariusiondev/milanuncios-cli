@@ -4,6 +4,7 @@
 
 - `listing edit` keeps the photos and checks them when it reads the ad back, both from the ad's photo list (`listing photos`): the list of ads can miss a new photo for an hour. It sent the ad without them, the site removed them, and the command said `ok`.
 - `ads` no longer warns about an ad without price (a service ad).
+- The scripts and lists that rebuilt the inventory are gone: `docs/routes.jsonl`, `docs/actions.tsv`, `docs/contracts.tsv`, `docs/retired-commands.tsv`, `tools/inventory.py` and `tools/probe-contracts.py` (with its `--secrets` check). `COVERAGE.md` says how to find new routes. The commands and their output are the same. In `docs/inventory.tsv` a new last column, `api`, holds the name of the command generated from that row.
 - `listing edit` works on an ad without price or condition (a service ad): it stopped with `KeyError: 'price'` before writing. The request leaves out what the ad does not have.
 - A token renewal goes in the turn of the request that needs it, right before it, instead of taking a 15-20 s turn of its own: `me` takes about half the time. The password login keeps its own turn.
 - A network error, 408 or 5xx in the token renewal ends the command (exit 4). It sent the password.

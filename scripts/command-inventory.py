@@ -16,7 +16,6 @@ def main():
     parser.add_argument("--check", action="store_true", help="fail if README.md is out of sync")
     args = parser.parse_args()
     env = {**os.environ, "COLUMNS": "100", "LC_ALL": "C", "PYTHON_COLORS": "0"}
-    env.pop("CLI_NO_ACTIONS", None)
     help_text = subprocess.check_output(
         [sys.executable, str(ROOT / "milanuncios"), "--help"],
         env=env,

@@ -18,4 +18,4 @@ Skill: `skill/SKILL.md`
 - Optional config: `KEY=VALUE` lines in `$XDG_CONFIG_HOME/milanuncios-cli/config` (template: `config.example`); the environment wins. Keys: `MILANUNCIOS_CHROME_PROFILE`, `MILANUNCIOS_STATE`, `MILANUNCIOS_BROWSER_CMD`, `MILANUNCIOS_ACCOUNT`, `MILANUNCIOS_COOKIE_FILE`, `MILANUNCIOS_ENV_FILE`, `MILANUNCIOS_USER_AGENT`.
 - `MILANUNCIOS_STATE` holds the shared request clock and the cool-down file: one command at a time, never loop a live command.
 - `--live` commands (`doctor`, `drift`) hit the real site: run by hand or a scheduled health probe only. Tests are offline (sockets disabled, fictional fixtures).
-- `docs/` is read by the CLI at runtime and packaged into the wheel; `COVERAGE.md` says how `tools/` rebuilds it.
+- `docs/` is read by the CLI at runtime and packaged into the wheel; `COVERAGE.md` says how `tools/` finds the routes the inventory lacks.
