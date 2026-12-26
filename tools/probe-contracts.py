@@ -127,6 +127,7 @@ for n in names:
     calls.clear()
     argv = n.split() + argv_for(n, parsers[n])
     if n == "email-verify": argv = [n, "--data-stdin"]
+    if n in ("ad-edit", "listing edit"): argv += ["--price", "1"]  # an edit that changes nothing is refused
     for dry, fail, js in [(d, f, j) for d in (["--dry-run"], [], ["--confirm"]) for f in ((0, 1, 2, 3) if SECRETS else (0,)) for j in ((["--json"], []) if SECRETS else ([],))]:
         sys.argv = [cli] + js + dry + argv; FAIL[0] = fail
         if n == "email-verify": sys.stdin = io.StringIO(json.dumps({"token": MARK + "W" if SECRETS else "synthetic"}))

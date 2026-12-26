@@ -532,6 +532,32 @@ def test_an_exact_id_stops_reading_at_its_page(cli, capsys, monkeypatch):
     assert all("status=ACTIVE" in url for m, url in calls if m == "GET")
 
 
+@pytest.mark.parametrize(("argv", "before", "after"), [(["pause"], "ACTIVE", "PAUSED"), (["edit", "--price", "0"], "PENDING_REVIEW", "PENDING_REVIEW"), (["edit", "--weight", "NONE"], "ACTIVE", "ACTIVE")])
+def test_the_read_back_asks_first_for_the_status_the_ad_should_have(cli, capsys, monkeypatch, argv, before, after):
+    ad, wrote, read = fixture("ads.json")["ads"][0], [], []
+    ad.update(location={"locality": {"id": 1}, "province": {"id": 1}}, description="d", price=5, category=507, itemCondition="NEW", status=before)
+
+    def site(session, method, url, **kw):
+        if method == "PUT":
+            wrote.append(kw["json"]); ad.update({k: v for k, v in kw["json"].items() if k in ("title", "price")}, status=after)
+            return Resp()
+        if "status=" not in url: return Resp()
+        status = parse_qsl(urlsplit(url).query)[-1][1]
+        if wrote: read.append(status)
+        return Resp(body={"ads": [ad] if ad["status"].startswith(status) else []})
+    monkeypatch.setattr(requests.Session, "request", site)
+    code, env = run(cli, capsys, monkeypatch, "--json", "listing", argv[0], "910030001", *argv[1:], "--confirm")
+    assert (code, len(wrote), read) == (0, 1, [after.partition("_")[0]]), env
+
+
+@pytest.mark.parametrize("command", [["listing", "edit"], ["ad-edit"]])
+def test_an_edit_that_changes_nothing_is_refused(cli, capsys, monkeypatch, command):
+    """It sent the whole live ad again."""
+    for confirm in ([], ["--confirm"]):
+        code, env = run(cli, capsys, monkeypatch, "--json", *command, "910030001", *confirm)
+        assert (code, env["outcome"]) == (2, "usage") and "--price" in env["error"]["message"] and cli.calls == []
+
+
 def test_delete_readback_failure_does_not_claim_success(cli, capsys, monkeypatch):
     ads = fixture("ads.json")
     deleted = []

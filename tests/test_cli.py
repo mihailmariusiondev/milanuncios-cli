@@ -77,7 +77,7 @@ def argv_for(m, name):
             elif a.required: out += [a.option_strings[0]] + ([] if a.nargs == 0 else [val])
         elif a.nargs != "?":
             out.append(val)
-    return out + {"email-verify": ["--data-stdin"]}.get(name, [])
+    return out + {"email-verify": ["--data-stdin"], "ad-edit": ["--price", "1"], "listing edit": ["--price", "1"]}.get(name, [])
 
 
 def preview_commands():

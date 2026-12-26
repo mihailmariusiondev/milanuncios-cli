@@ -5,6 +5,8 @@
 - `listing edit` works on an ad without price or condition (a service ad): it stopped with `KeyError: 'price'` before writing. The request leaves out what the ad does not have.
 - A token renewal goes in the turn of the request that needs it, right before it, instead of taking a 15-20 s turn of its own: `me` takes about half the time. The password login keeps its own turn.
 - A network error, 408 or 5xx in the token renewal ends the command (exit 4). It sent the password.
+- `listing edit ID` without a field is a usage error (exit 2), in the preview too. It sent the whole live ad again.
+- `listing pause` looks for the ad among the paused ones first when it reads it back, and `listing edit` first in the ad's own status: fewer requests.
 - A command builds only the parser it needs: less CPU at every start.
 - A repeated `--param` sends every value (`--param a=1 --param a=2`): only the last one reached the request.
 - In text mode a cut list (`listings`, `ads`, `search`, `inbox`, `chats`, `chat`) says so in one `hint:` line on stderr, with the flag that reads more. JSON output is the same.

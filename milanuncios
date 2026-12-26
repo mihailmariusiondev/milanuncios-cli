@@ -726,9 +726,9 @@ def walk_left():
     return True
 
 
-def iter_ads(s, statuses=("ACTIVE", "PAUSED", "PENDING")):
-    """Every ad of mine, status by status, page by page (50 per page) until a short page; stops with an error after 20 pages in a run, never silently short."""
-    for st in statuses:
+def iter_ads(s, statuses=("ACTIVE", "PAUSED", "PENDING"), first=""):
+    """Every ad of mine, status by status (`first` = the status an ad should show, PENDING_* included, before the others), page by page (50 per page) until a short page; stops with an error after 20 pages in a run, never silently short."""
+    for st in sorted(statuses, key=lambda x: not first.startswith(x)):
         page = 1
         while True:
             if not walk_left(): raise CliError(f"more than {MAX_WALK} pages of ads read in one run", 4, hint="use the legacy id from `milanuncios ads --page P`")
@@ -761,7 +761,7 @@ def ad_status(s, args):
     gw(s, method, "classifieds", f"/api/v1/classifieds/{lid}/status/{seg}", json={}, write=True)
     if not DRY:
         st = {"pause": ("status", "PAUSED"), "activate": ("status", "ACTIVE"), "reserve": ("reservedStatus", "RESERVED"), "release": ("reservedStatus", "RELEASED")}[c]
-        ad = next((a for a in iter_ads(s) if str(a.get("legacyId")) == lid), None)  # any status: reserving an ACTIVE ad must be found too
+        ad = next((a for a in iter_ads(s, first="PAUSED" if c == "pause" else "") if str(a.get("legacyId")) == lid), None)  # any status: reserving an ACTIVE ad must be found too
         if not ad or ad.get(st[0]) != st[1]: raise CliError(f"{c} was accepted (2xx) but ad {lid} does not show {st[0]}={st[1]}: the write was probably applied, check `milanuncios ads` before repeating it", 4)
     done(f"{c} {lid}: ok", id=lid)
 
@@ -791,12 +791,12 @@ def deliveries(s, args):
 
 # --- create / edit / delete / photos (bodies captured from the web form, 24/10/2026; see COVERAGE.md) ------------
 
-def own_ad(s, key, rows=None):
+def own_ad(s, key, rows=None, first=""):
     """Full row of one of my ads (any status, every page): exact legacy id / uuid first, else a UNIQUE part of the title. Ambiguous or missing -> usage error, never a guess."""
     key = str(key)
     if rows is None:
         rows = []
-        for a in iter_ads(s):
+        for a in iter_ads(s, first=first):
             if key in (a["id"], str(a.get("legacyId"))): return a  # each further page is 15-20 s more
             rows.append(a)
     exact = [a for a in rows if key in (a["id"], str(a.get("legacyId")))]  # a just-created ad has no legacyId yet (the old KeyError)
@@ -825,15 +825,16 @@ def ad_body(s, ad_id, row, a):
 
 def ad_edit(s, args):
     """PUT /api/v2/classifieds/{uuid} with the full body (fields you do not pass keep their current value), then read the ad back."""
+    changes = {k: v for k, v in (("title", args.title), ("description", args.description), ("price", args.price), ("itemCondition", args.condition), ("category", args.category), ("packageWeight", args.weight)) if v is not None}
+    if not changes: raise CliError("nothing to change: pass --title, --description, --price, --condition, --category or --weight", 2)
     if DRY:  # network-free: the full body merges these fields into the ad as read when executing
-        changes = {k: v for k, v in (("title", args.title), ("description", args.description), ("price", args.price), ("itemCondition", args.condition), ("category", args.category), ("packageWeight", args.weight)) if v is not None}
         preview(f"PUT {GWS['classifieds']}/api/v2/classifieds/<uuid-of:{urllib.parse.quote(str(args.id))}> " + json.dumps({**changes, "<other fields>": "current values, read when executing"}, ensure_ascii=False)); return done("")
     row = own_ad(s, args.id); editable(row, "ad-edit")
     body = ad_body(s, row["id"], row, args)
     gw(s, "PUT", "classifieds", f"/api/v2/classifieds/{row['id']}", json=body, write=True)
     same = lambda k: float(back.get(k, -1)) == float(body[k]) if k == "price" else str(back.get(k)).strip().lower() == str(body[k]).strip().lower()  # the site upper-cases titles
     for _ in range(5):  # the listing lags the write by a few seconds
-        time.sleep(3); back = own_ad(s, row["id"])
+        time.sleep(3); back = own_ad(s, row["id"], first=row["status"])
         bad = [k for k in ("title", "description", "price", "itemCondition", "category") if k in body and not same(k)]
         if not bad: break
     if bad: raise CliError(f"edit returned 2xx but the ad does not show the new {', '.join(bad)}", 4)
