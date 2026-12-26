@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `listing edit` works on an ad without price or condition (a service ad): it stopped with `KeyError: 'price'` before writing. The request leaves out what the ad does not have.
+- A command builds only the parser it needs: less CPU at every start.
 - A repeated `--param` sends every value (`--param a=1 --param a=2`): only the last one reached the request.
 - In text mode a cut list (`listings`, `ads`, `search`, `inbox`, `chats`, `chat`) says so in one `hint:` line on stderr, with the flag that reads more. JSON output is the same.
 - The README gives the install live commands need (mise), and the `milanuncios` file runs in place again: its uv header lacked `cli-session`.

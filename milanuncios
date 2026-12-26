@@ -1492,8 +1492,17 @@ def selftest(args):
 # --- cli ------------------------------------------------------------------------------------------
 
 class Parser(argparse.ArgumentParser):
-    def __init__(self, *a, **k):
-        super().__init__(*a, **{"allow_abbrev": False, **k})  # `--conf` must not mean --confirm: an approval hook can then match the full flag
+    """Built on first use: a run needs one of the ~300 command parsers, and building them all was the largest part of its start-up."""
+    def __init__(self, *a, **k): self._todo = [(super().__init__, a, {"allow_abbrev": False, **k})]  # `--conf` must not mean --confirm: an approval hook can then match the full flag
+    def later(self, f, *a, **k): f(*a, **k) if self._todo is None else self._todo.append((f, a, k))
+    def add_argument(self, *a, **k): self.later(super().add_argument, *a, **k)
+    def set_defaults(self, **k): self.later(super().set_defaults, **k)
+
+    def __getattr__(self, name):  # only reached while an attribute is missing, so any use of the parser builds it
+        todo, self.__dict__["_todo"] = self.__dict__.get("_todo"), None
+        if not todo: raise AttributeError(name)
+        for f, a, k in todo: f(*a, **k)
+        return getattr(self, name)
 
     def error(self, message): raise CliError(f"usage: {message.split(' (choose from')[0]}", 2, hint=hint(p, ARGV, message))
 
@@ -1601,7 +1610,7 @@ for _n, (_m, _svc, _p, _h, _b, _pos) in GATED.items():
     _q = add(_n, gated_write, f"{_h} [{_m} {_svc}{_p}; preview unless --confirm]", "web")
     for _a in _pos: _q.add_argument(_a)
     if _n == "email-verify": _q.add_argument("--data-stdin", action="store_true", required=True, help='read {"token":"..."} from stdin')
-    elif _b is None: body_args(_q, not _pos, "JSON body (not derivable without running the form)")
+    elif _b is None: _q.later(body_args, _q, not _pos, "JSON body (not derivable without running the form)")
     if _n == "email-verify-request": _q.add_argument("--origin", default="PROFILE")
 add("profile-image", profile_image, "change my PUBLIC avatar (preview unless --confirm)").add_argument("file")
 add("favorites-clear", favorites_clear, "remove ALL my favourites (prints the removed ids)")
@@ -1661,7 +1670,7 @@ for _n, (_m, _svc, _r, _mode) in ACTIONS.items():
     _q = add(_n, action, f"{_m} {_svc} {_r}" + ("" if _mode == "live" else " [preview unless --confirm]"))
     _q.add_argument("ids", nargs="*", help="values for the {} parts of the route, in order (a trailing `users/{}` may be left out = me)")
     _q.add_argument("--param", action="append", default=[], metavar="KEY=VALUE", help="query parameter (repeatable)")
-    body_args(_q, False, "JSON body (writes)")
+    _q.later(body_args, _q, False, "JSON body (writes)")
 
 
 # --- task layer: the front door (same names as wallapop-cli where the job is the same).
