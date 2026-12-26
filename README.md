@@ -14,15 +14,14 @@ mise use -g "pipx:git+https://github.com/mihailmariusiondev/milanuncios-cli.git"
 
 Commands that contact Milanuncios run only from this install, in mise's default data directory (`~/.local/share/mise`). Every other copy refuses them before anything is sent (exit 1) and runs only what is offline: `--help`, `doctor`, `drift`, `selftest` and the previews of writes.
 
-For that offline use, or to work on the code, from a checkout with Python 3.11 or later:
+For that offline use uv runs the file of a checkout in place:
 
 ```sh
 git clone https://github.com/mihailmariusiondev/milanuncios-cli.git && cd milanuncios-cli
-python3 -m venv .venv && . .venv/bin/activate
-python3 -m pip install .
+./milanuncios --help
 ```
 
-With uv the `milanuncios` file of the checkout also runs in place (`./milanuncios --help`).
+`python3 -m pip install .` in a virtual environment (Python 3.11 or later) gives the same offline copy.
 
 ## Commands
 
