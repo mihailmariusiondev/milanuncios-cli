@@ -3,11 +3,13 @@
 ## Unreleased
 
 - `listing edit` works on an ad without price or condition (a service ad): it stopped with `KeyError: 'price'` before writing. The request leaves out what the ad does not have.
+- A token renewal goes in the turn of the request that needs it, right before it, instead of taking a 15-20 s turn of its own: `me` takes about half the time. The password login keeps its own turn.
+- A network error, 408 or 5xx in the token renewal ends the command (exit 4). It sent the password.
 - A command builds only the parser it needs: less CPU at every start.
 - A repeated `--param` sends every value (`--param a=1 --param a=2`): only the last one reached the request.
 - In text mode a cut list (`listings`, `ads`, `search`, `inbox`, `chats`, `chat`) says so in one `hint:` line on stderr, with the flag that reads more. JSON output is the same.
 - The README gives the install live commands need (mise), and the `milanuncios` file runs in place again: its uv header lacked `cli-session`.
-- `search`, `profile` and `drift --live` leave the login out, so they send no token renewal first: one paced request less.
+- `search`, `profile` and `drift --live` leave the login out, so they send no token renewal first.
 - `search --page P` reads page P: the site ignores the `page` it was sent and answered page 1 to every page. `--param limit=100` reads 100 ads in one paced request; a limit that is not 1 to 100 is a usage error.
 - `search` without TEXT (only `--category`, `--province`, prices) finds ads: it sent an empty `text`, for which the site answers 0 results.
 - `chat`, with a conversation id, and `reply` read the conversation once instead of twice before they show it or send: one paced request less.

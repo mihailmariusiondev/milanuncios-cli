@@ -324,6 +324,53 @@ def test_bearer_that_lapses_in_the_pacing_queue_is_renewed_before_it_is_sent(cli
     assert sent == ["fresh"]  # the lapsed bearer never went out
 
 
+@pytest.fixture
+def timeline(cli, monkeypatch):
+    """A gateway on a virtual clock that has just served somebody else: (seconds, what) of every request; the refresh cookie `dead` is refused."""
+    skew, start, seen = [0.0], cli.time.time(), []
+    now, utime = lambda: start + skew[0], cli.os.utime
+    cli.time = SimpleNamespace(time=now, sleep=lambda s: skew.__setitem__(0, skew[0] + s))
+    monkeypatch.setattr(cli.os, "utime", lambda path: utime(path, (now(), now())))
+    clock = cli.os.path.join(cli.STATE, "clock")
+    open(clock, "w").close(); cli.os.utime(clock)
+
+    def request(session, method, url, **kw):
+        with open(clock) as f, pytest.raises(BlockingIOError): cli.fcntl.flock(f, cli.fcntl.LOCK_EX | cli.fcntl.LOCK_NB)  # no other process gets in between
+        grant = (kw.get("json") or {}).get("grantType")
+        seen.append((skew[0], grant or method))
+        if grant == "refresh_token" and session.cookies.get("ma_refresh_token") == "dead": return Resp(401)
+        skew[0] += 1  # an answer takes a second
+        if grant: return Resp(body={"userId": "1000001", "session": {"accessToken": {"token": synthetic_jwt(now() + 30)}}})
+        return Resp(body={"id": "1000001", "name": "n", "available": 0, "locked": 0, "classifiedsCount": {"active": 1, "paused": 0, "soldOnSite": 0}})
+    monkeypatch.setattr(requests.Session, "request", request)
+    return seen
+
+
+def test_a_token_renewal_shares_the_slot_of_its_request(cli, capsys, monkeypatch, timeline):
+    cli.chrome_cookies = lambda: {k: SimpleNamespace(value=v, expires=None) for k, v in {"ma_uid": "1000001", "ma_refresh_token": "live", "ASC": synthetic_jwt(1)}.items()}
+    assert run(cli, capsys, monkeypatch, "--json", "me")[0] == 0
+    assert [what for _, what in timeline] == ["refresh_token", "GET", "GET", "refresh_token", "GET"]
+    at = [t for t, _ in timeline]
+    assert 15 <= at[0] <= 20 and at[1] == at[0] + 1 and at[4] == at[3] + 1  # no wait between a renewal and its request
+    assert all(15 <= b - a <= 21 for a, b in ((at[1], at[2]), (at[2], at[3])))  # the next slot counts from the request, not from the renewal
+    (cli.Path(cli.STATE) / "halt").write_text(str(cli.time.time() + 600))
+    with pytest.raises(cli.CliError) as stop, cli.pace(held=True): pass
+    assert stop.value.code == 5
+
+
+def test_a_second_renewal_or_a_login_waits_for_its_own_slot(cli, capsys, monkeypatch, timeline):
+    jar = lambda refresh: {k: SimpleNamespace(value=v, expires=None) for k, v in {"ma_uid": "1000001", "ma_refresh_token": refresh, "ASC": synthetic_jwt(1)}.items()}
+    cli.save_jar(jar("dead"))
+    cli.chrome_cookies = lambda: jar("dead")
+    monkeypatch.setenv("MILANUNCIOS_EMAIL", "someone@example.invalid"); monkeypatch.setenv("MILANUNCIOS_PASSWORD", "synthetic-password")
+    assert run(cli, capsys, monkeypatch, "--json", "ads-count")[0] == 0
+    assert [what for _, what in timeline] == ["refresh_token", "password", "GET"]
+    timeline.clear(); cli.save_jar(jar("dead"))
+    cli.chrome_cookies = lambda: jar("newer")
+    assert run(cli, capsys, monkeypatch, "--json", "ads-count")[0] == 0
+    assert [what for _, what in timeline] == ["refresh_token", "refresh_token", "GET"] and timeline[1][0] - timeline[0][0] >= 15
+
+
 def test_write_401_never_renews_or_resends(cli):
     session = cli.web_session()
     session.asc_expires = cli.time.time() + 3600  # nothing to renew ahead of time

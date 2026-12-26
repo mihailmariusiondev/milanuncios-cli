@@ -85,21 +85,23 @@ def halt_until():
 
 
 @contextmanager
-def pace():
+def pace(*, held=False):
     """Milanuncios blocks fast clients: one request at a time, 15-20 s apart (jittered), on a clock shared by every process. The flock is held through
     the request, so the cool-down check and the request are atomic across processes; refuses (exit 5) while a 403/429/captcha cool-down runs.
-    Every live request runs inside it, so it also refuses outside a mise install."""
+    Every live request runs inside it, so it also refuses outside a mise install.
+    held=True: a token renewal inside the slot its request already holds. Same checks, no second flock (it would deadlock) and no gap."""
     require_installed()
     os.makedirs(STATE, exist_ok=True)
     clock = os.path.join(STATE, "clock")
     with open(clock, "a") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)  # concurrent processes queue here
+        if not held: fcntl.flock(f, fcntl.LOCK_EX)  # concurrent processes queue here
         if time.time() < (until := halt_until()):
             raise CliError(f"halted: Milanuncios blocked us; cool-down for another {int(until - time.time())} s", 5, None, f"wait until {datetime.fromtimestamp(until):%Y-%m-%d %H:%M:%S}, then try ONE read; if blocked again, see `doctor` and README Troubleshooting")
         last = os.fstat(f.fileno()).st_mtime
-        if last + (gap := random.uniform(15, 20)) > time.time(): time.sleep(last + gap - time.time())
+        if not held and last + (gap := random.uniform(15, 20)) > time.time(): time.sleep(last + gap - time.time())
         os.utime(clock)  # mtime = start of the latest request
         yield
+        if held: os.utime(clock)  # the request it was for starts now
 
 
 def login_halt_file():
@@ -372,16 +374,17 @@ def login(s):
 
 def refresh_session(s):
     """Renew like the web app, over HTTP and without a browser: the refresh cookie (the gateway does not rotate it) buys a JWT that lives about 30 s, sent
-    as X-Adevinta-Bearer. If the gateway no longer accepts it, log in again with the password once (when configured). Any other failure ends the attempts."""
+    as X-Adevinta-Bearer. It runs inside the slot of the request that needs it. If the gateway refuses it, StaleBearer("login") leaves the slot for a
+    password login (when configured), else False; a gateway that is down proves nothing about the cookie, so that error ends the command."""
     s.renew_session = False  # also stops this request from renewing itself
     try:
-        use_bearer(s, gw(s, "POST", "authentication", "/v4/auth/token", json={"clientId": "all-ma--web", "grantType": "refresh_token"})["session"]["accessToken"]["token"])
+        use_bearer(s, _send(s, "POST", f"{GWS['authentication']}/v4/auth/token", held=True, headers=dict(s.hdr), json={"clientId": "all-ma--web", "grantType": "refresh_token"})["session"]["accessToken"]["token"])
+    except StaleBearer:
+        s.renew_session = True
+        raise
     except CliError as error:
-        if error.code not in (3, 4):
-            raise
-        if all(credentials()):
-            login(s)  # leaves renew_session on
-            return True
+        if error.code not in (3, 4) or error.code == 4 and (error.http is None or error.http >= 500 or error.http == 408): raise
+        if all(credentials()): raise StaleBearer("login") from None
         return False
     except (KeyError, TypeError, ValueError):
         return False
@@ -405,7 +408,7 @@ def web_session(anon=False, preview=False):
     """Cookie session + the headers the web app's gateway calls carry. anon=True: public reads (search, profiles, category data) work without a login.
     No session in the jar: log in with the configured password (once; the jar keeps the session) or, without credentials, exit 3 on the first real request."""
     ck = stored_cookies()
-    if ACTIVE_COMMAND in ("search", "profile", "drift"): ck = {k: v for k, v in ck.items() if k == "reese84"}  # proven without a login: no paced token renewal before them
+    if ACTIVE_COMMAND in ("search", "profile", "drift"): ck = {k: v for k, v in ck.items() if k == "reese84"}  # proven without a login: no token renewal before them
     if "ma_uid" not in ck and not anon and not DRY and not all(credentials()): raise CliError("no Milanuncios session", 3, hint=LOGIN_STEP)  # a preview of a write that needs no read works offline with a placeholder id
     s = requests.Session(); s.headers["User-Agent"] = UA
     set_cookies(s, ck)
@@ -479,24 +482,28 @@ def imperva(r):
 
 
 class StaleBearer(Exception):
-    """The bearer lapsed while this request queued for its slot; send() renews it and queues again."""
+    """The renewal could not finish in this slot and the request was not sent: send() queues again. args name what comes first: newer cookies, already
+    copied, or "login"."""
 
 
 def send(s, method, url, **kw):
-    """The bearer lives ~30 s and the pacing queue (15-20 s per process ahead of us) can outlast it: an expired one is refused with 401 and the
-    single 401 renewal queues again behind the same processes. So renew and rejoin the queue up to 3 times, then send whatever we hold."""
-    for _ in range(3):
+    """One request, paced. The bearer lives ~30 s and the queue can outlast it, so _send() renews a lapsed one inside the request's own slot. A renewal
+    that must be repeated (newer Chrome cookies) or replaced by the password login leaves the slot, once per cause."""
+    causes = []
+    while True:
         try: return _send(s, method, url, **kw)
-        except StaleBearer:
-            if not refresh_session(s): break
-            kw["headers"] = {**kw.get("headers", {}), "X-Adevinta-Bearer": s.hdr["X-Adevinta-Bearer"]}
-    return _send(s, method, url, stale_ok=True, **kw)
+        except StaleBearer as left:
+            if left.args in causes: raise CliError(f"{method} {url.split('?')[0]}: the renewed session was refused again", 3, hint=RENEW_STEP) from None
+            causes.append(left.args)
+            if left.args == ("login",):
+                login(s)
+                kw["headers"] = {**kw.get("headers", {}), "X-Adevinta-Bearer": s.hdr["X-Adevinta-Bearer"]}
 
 
 def _send(s, method, url, **kw):
     """Paced request. 403/429/captcha -> STOP (exit 5, never retried). Non-2xx -> CliError. Writes are only printed under --dry-run when `write=True`.
     Only GETs follow redirects: a 307/308 would replay a write's method and body outside this gate."""
-    write = kw.pop("write", False); raw = kw.pop("raw", False); redirects = kw.pop("redirects", method == "GET"); renewed = kw.pop("renewed", False); botchecked = kw.pop("botchecked", False); stale_ok = kw.pop("stale_ok", False)
+    write = kw.pop("write", False); raw = kw.pop("raw", False); redirects = kw.pop("redirects", method == "GET"); renewed = kw.pop("renewed", None); botchecked = kw.pop("botchecked", False); held = kw.pop("held", False)  # renewed: the 401 this request repeats
     again = False
     if write and DRY:  # the whole request: query kept, body untruncated, form fields and file names shown
         body = kw["json"] if "json" in kw else {**(kw.get("data") or {}), **{k: v[0] for k, v in (kw.get("files") or {}).items()}} or ""
@@ -506,11 +513,11 @@ def _send(s, method, url, **kw):
     host = urllib.parse.urlsplit(url).hostname or ""
     gateway = host == "milanuncios.com" or host.endswith(".milanuncios.com")
     renewable = gateway and getattr(s, "uid", None) and getattr(s, "renew_session", False)  # a write also takes a fresh bearer BEFORE it is sent (it lives ~30 s); a 401 after it is never renewed or replayed
-    expires = getattr(s, "bearer_exp", None) or getattr(s, "asc_expires", None)  # the bearer lives ~30 s: renew before the paced request can outlast it
-    if renewable and expires is not None and expires <= time.time() + (25 if hasattr(s, "bearer_exp") else 60) and refresh_session(s):
-        kw["headers"] = {**kw.get("headers", {}), "X-Adevinta-Bearer": s.hdr["X-Adevinta-Bearer"]}
-    with pace():
-        if renewable and not stale_ok and getattr(s, "bearer_exp", 1e18) <= time.time() + 5: raise StaleBearer  # lapsed in the queue: nothing was sent
+    with pace(held=held):
+        expires = getattr(s, "bearer_exp", None) or getattr(s, "asc_expires", None)
+        if renewable and expires is not None and expires <= time.time() + (5 if hasattr(s, "bearer_exp") else 60):  # checked after the wait, which can outlast it
+            if refresh_session(s): kw["headers"] = {**kw.get("headers", {}), "X-Adevinta-Bearer": s.hdr["X-Adevinta-Bearer"]}
+            elif renewed: raise renewed  # nothing new to repeat it with
         if write: STAGES.append(stage := {"request": what, "landed": None})
         try:
             r = s.request(method, url, timeout=30, allow_redirects=method == "GET" and redirects, **kw)
@@ -524,19 +531,23 @@ def _send(s, method, url, **kw):
         elif r.status_code in (403, 429) or captcha(r):
             secs = halt(cooldown_seconds(r.headers.get("Retry-After")))
             raise CliError(f"STOP: {what} -> HTTP {r.status_code} ({'captcha page' if captcha(r) else 'interruption page: the session is missing or stale' if imperva(r) else 'blocked, captcha not verified'}); cool-down {int(secs)} s (Retry-After {r.headers.get('Retry-After') or 'absent, 1 h default'})", 5, r.status_code, "wait for the cool-down shown by `milanuncios doctor`, then try one read" + ("; for the interruption page delete the cookie jar (`doctor` shows its path) so the next run copies a fresh session from Chrome" if imperva(r) else ""))
+    if again and held: raise StaleBearer("site cookie")
     if again: return send(s, method, url, raw=raw, redirects=redirects, renewed=renewed, botchecked=True, **kw)
     if r.status_code == 401:
-        if renewable and not write and not renewed and s.renew_session and refresh_session(s):  # one renewal per read
-            kw["headers"] = {**kw.get("headers", {}), "X-Adevinta-Bearer": s.hdr["X-Adevinta-Bearer"]}
-            return send(s, method, url, raw=raw, redirects=redirects, renewed=True, botchecked=botchecked, **kw)
-        if gateway and not write and not renewed and recopy(s, ("ma_refresh_token", "ASC", "ma_uid")):  # the jar's session is dead: the user's Chrome's newer one, once
-            return send(s, method, url, raw=raw, redirects=redirects, renewed=True, botchecked=botchecked, **kw)
         hint = RENEW_STEP if gateway and getattr(s, "uid", None) else LOGIN_STEP
         if host == urllib.parse.urlsplit(STREAM).hostname:
             hint = "run `milanuncios inbox` to acquire a fresh chat token; if that fails, run `milanuncios doctor --live`"
         error = CliError(f"{what}: HTTP 401", 3, 401, hint)
         try: error.api_error = r.json()["errors"][0]  # the gateway's own reason: login() tells a wrong password from a blocked account by it
         except (ValueError, KeyError, IndexError, TypeError): error.api_error = {}
+        if renewable and not write and not renewed and s.renew_session:  # one renewal per read, in the slot of its repeat
+            s.bearer_exp = 1  # refused, whatever its date says
+            try: return send(s, method, url, raw=raw, redirects=redirects, renewed=error, botchecked=botchecked, **kw)
+            except CliError as e:
+                if e is not error: raise
+        if gateway and not write and not renewed and recopy(s, ("ma_refresh_token", "ASC", "ma_uid")):  # the jar's session is dead: the user's Chrome's newer one, once
+            if held: raise StaleBearer("login cookies")
+            return send(s, method, url, raw=raw, redirects=redirects, renewed=error, botchecked=botchecked, **kw)
         raise error
     if not 200 <= r.status_code < 300:
         raise CliError(f"{what}: HTTP {r.status_code} {redact_body(r.text, 200)}", 4, r.status_code)
@@ -570,7 +581,7 @@ def doctor(args):
            "credential_names": [f"MILANUNCIOS_{ACCOUNT + '_' if ACCOUNT else ''}EMAIL", f"MILANUNCIOS_{ACCOUNT + '_' if ACCOUNT else ''}PASSWORD", "ma_uid", "ma_refresh_token", "reese84", "MILANUNCIOS_COOKIE_FILE", "MILANUNCIOS_ENV_FILE", "MILANUNCIOS_CHROME_PROFILE"], "exit_codes": EXITS, "config": {"file": CONFIG_FILE, "exists": os.path.isfile(CONFIG_FILE)}, "chrome_profile": PROFILE, "chrome_profile_exists": os.path.isdir(PROFILE),
            "stored_login": {"file": COOKIE_FILE, "exists": os.path.isfile(COOKIE_FILE)}, "credentials_set": all(credentials()),
            "login": {"present": False, "uid_present": False, "asc_present": False, "asc_expires": None, "refresh_present": False, "bot_check_present": False}, "paths": {"state_dir": STATE, "docs": str(Path(__file__).resolve().parent / "docs")},
-           "pacing": "15-20 s between requests, shared clock", "halt": {"active": time.time() < halt_until(), "until": datetime.fromtimestamp(halt_until()).isoformat(timespec="seconds") if halt_until() else None}, "login_halt": {"active": time.time() < login_halt_until(), "until": datetime.fromtimestamp(login_halt_until()).isoformat(timespec="seconds") if login_halt_until() else None},
+           "pacing": "15-20 s between requests, shared clock; a token renewal goes right before its request", "halt": {"active": time.time() < halt_until(), "until": datetime.fromtimestamp(halt_until()).isoformat(timespec="seconds") if halt_until() else None}, "login_halt": {"active": time.time() < login_halt_until(), "until": datetime.fromtimestamp(login_halt_until()).isoformat(timespec="seconds") if login_halt_until() else None},
            "live": None, "user": None, "missing_setup": []}
     try:
         jar = stored_cookies(save=False)
@@ -1714,7 +1725,7 @@ TASK_GROUPS = (
     ("Shipping", (("deliveries [--buyer]", "my Milanuncios Express shipments as seller; --buyer: the ones I am receiving"),)),
     ("Maintenance", (("selftest [--live]", "run CLI checks offline or against live read tasks"), ("drift [--live]", "has the site changed since the saved reference"),)),
 )
-p.description = "Milanuncios for agents and scripts: the web app's own gateways and chat, logged in with your email and password over plain HTTP, paced like a person (15-20 s per request).\n" + "".join(
+p.description = "Milanuncios for agents and scripts: the web app's own gateways and chat, logged in with your email and password over plain HTTP, paced like a person (15-20 s between requests).\n" + "".join(
     f"\n{g}:\n" + "".join(f"  {u}\n      {h}\n" for u, h in rows) for g, rows in TASK_GROUPS) + (
     "\nWrites (reply, contact, listing edit/renew/pause/resume/reserve/delete/create, favorite...) only preview: add --confirm to execute.\n"
     f"Advanced endpoint help ({len(HELP)} commands): `milanuncios api --help`; run one as `milanuncios api NAME` (or plain `milanuncios NAME`). Arguments: `milanuncios COMMAND --help`.")

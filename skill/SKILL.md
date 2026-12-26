@@ -20,7 +20,7 @@ Use the installed `milanuncios` command. `milanuncios --help` lists the task com
 
 ## Pace is the safety
 
-- One request every 15-20 s across all processes; a command with several requests (`me`, a lookup by title or name) takes minutes. Run one Milanuncios command at a time, never in parallel or in a loop.
+- One request every 15-20 s across all processes (a token renewal shares the turn of its request); a command with several requests (`me`, a lookup by title or name) takes minutes. Run one Milanuncios command at a time, never in parallel or in a loop.
 - Exit 5 (STOP) means 403, 429 or captcha and starts a cool-down (`doctor` shows it in `data.halt`). Report it and wait; after it ends try ONE read, and if it blocks again report it. An interruption page means the saved session is stale and the Chrome profile holds no newer one: open milanuncios.com once in that Chrome, wait out the cool-down, then try one read.
 
 ## Read

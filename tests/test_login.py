@@ -88,6 +88,31 @@ def test_a_dead_refresh_cookie_logs_in_again_with_the_password(cli, capsys, monk
     assert (code, env["outcome"], grants) == (0, "ok", ["refresh_token", "password"])
 
 
+@pytest.mark.parametrize(("refusal", "code", "grants"), [
+    (503, 4, ["refresh_token"]), (408, 4, ["refresh_token"]), (requests.ConnectionError, 4, ["refresh_token"]),
+    (400, 0, ["refresh_token", "password"]), ("another Chrome login", 0, ["refresh_token", "password"])])
+def test_a_gateway_that_is_down_never_gets_the_password(cli, capsys, monkeypatch, refusal, code, grants):
+    """Only a refused refresh cookie logs in again; a named account whose Chrome holds another login counts as refused."""
+    jar = {k: SimpleNamespace(value=v, expires=None) for k, v in {"ma_uid": "1000009", "ma_refresh_token": "r", "ASC": synthetic_jwt(1)}.items()}
+    if refusal == "another Chrome login":
+        monkeypatch.setattr(cli, "ACCOUNT", "ALT"); refusal = 401
+        cli.save_jar(jar)
+    else: cli.chrome_cookies = lambda: jar
+    prefix = f"MILANUNCIOS_{'ALT_' if cli.ACCOUNT else ''}"
+    monkeypatch.setenv(prefix + "EMAIL", "someone@example.invalid"); monkeypatch.setenv(prefix + "PASSWORD", "synthetic-password")
+    sent = []
+    transport(monkeypatch, Resp(), [])
+    working = requests.Session.request
+
+    def request(session, method, url, **kw):
+        if url.endswith("/v4/auth/token"): sent.append(kw["json"]["grantType"])
+        if sent[-1:] != ["refresh_token"] or not url.endswith("/v4/auth/token"): return working(session, method, url, **kw)
+        if refusal is requests.ConnectionError: raise refusal
+        return Resp(refusal)
+    monkeypatch.setattr(requests.Session, "request", request)
+    assert (run(cli, capsys, monkeypatch, "--json", "doctor", "--live")[0], sent) == (code, grants)
+
+
 def test_credentials_come_from_the_environment_then_the_named_file(cli, monkeypatch, tmp_path):
     file = tmp_path / "secrets.env"
     file.write_text("OTHER=1\nMILANUNCIOS_ALT_EMAIL='me@example.invalid'\nMILANUNCIOS_ALT_PASSWORD='p w'\n")
