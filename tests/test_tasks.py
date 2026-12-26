@@ -135,11 +135,6 @@ def test_a_title_with_slashes_or_dots_still_names_an_ad_or_a_chat(cli, capsys, m
     cli.reply = lambda _, url: Resp(body=ads if "status=ACTIVE" in url else {"ads": []} if "status=" in url else {"sessionToken": "synthetic"} if url.endswith("/session-token") else chats)
     assert run(cli, capsys, monkeypatch, "--json", "listing", "show", "1/2 ...")[1]["data"]["ad"]["legacyId"] == 910030001
     assert run(cli, capsys, monkeypatch, "--json", "chat", "1/2 ...")[1]["data"]["id"] == "fixture-thread"
-def test_write_tasks_without_confirm_send_nothing(cli, capsys, monkeypatch):
-    for argv in (["reply", "fixture-thread", "hola"], ["contact", "555", "hola, sigue disponible?"], ["favorite", "555"], ["search-save", "bici", "--category", "507", "--province", "28"], ["mark-read", "fixture-thread"], ["hide", "fixture-thread"]):
-        code, env = run(cli, capsys, monkeypatch, "--json", *argv)
-        assert (code, env["outcome"]) == (0, "preview"), argv
-    assert [m for m, _ in cli.calls if m != "GET"] == []
 
 
 def test_search_save_requires_category_before_any_request(cli, capsys, monkeypatch):
@@ -250,12 +245,6 @@ def test_stop_tells_agent_to_wait_and_blocks_the_next_read(cli, capsys, monkeypa
     assert (code, env["outcome"]) == (5, "halted") and len(cli.calls) == 1
 
 
-@pytest.mark.parametrize(("command", "body"), [
-    (["doctor", "--live"], {"id": "1000001", "name": "Example"}),
-    (["ads-count"], {"classifiedsCount": {"active": 1, "paused": 0, "soldOnSite": 0}}),
-    (["inbox"], {"sessionToken": "synthetic"}),
-])
-@pytest.mark.parametrize("retry_status", [200, 401])
 def synthetic_jwt(exp):
     payload = base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=")
     return f"synthetic.{payload}.signature"

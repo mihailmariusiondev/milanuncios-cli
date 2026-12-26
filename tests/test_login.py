@@ -162,12 +162,13 @@ def test_a_blocked_login_names_its_reason_and_stops_only_this_accounts_logins(cl
     assert cli.login_halt_until() == 0
 
 
-def test_a_write_preview_never_logs_in(cli, capsys, monkeypatch):
+@pytest.mark.parametrize("argv", [["contact", "1", "hola"], ["listing", "delete", "1000009"]])
+def test_a_write_preview_never_logs_in(cli, capsys, monkeypatch, argv):
     """Every advanced write, not only the task ones: `contact` without --confirm sent the password."""
     logged_out(cli, monkeypatch)
     sent = []
     transport(monkeypatch, Resp(), sent)
-    code, env = run(cli, capsys, monkeypatch, "--json", "contact", "1", "hola")
+    code, env = run(cli, capsys, monkeypatch, "--json", *argv)
     assert (code, env["outcome"], sent) == (0, "preview", [])
 
 

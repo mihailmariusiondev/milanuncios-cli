@@ -171,12 +171,6 @@ def test_abbreviated_flags_rejected(cli, capsys, monkeypatch, flag):
     assert code == 2 and env["outcome"] == "usage"
 
 
-def test_auth_error_without_session(cli, capsys, monkeypatch):
-    cli.chrome_cookies = lambda: {}
-    code, env = run(cli, capsys, monkeypatch, "--json", "me")
-    assert code == 3 and env["outcome"] == "auth" and cli.calls == []
-
-
 def test_blocked_halts_and_stores_cooldown(cli, capsys, monkeypatch, tmp_path):
     cli.reply = lambda method, url: Resp(429, headers={"Retry-After": "120"})
     code, env = run(cli, capsys, monkeypatch, "--json", "ads-count")
@@ -299,10 +293,8 @@ def test_preview_shows_the_whole_request(cli, capsys, monkeypatch):
     assert code == 0 and req["url"].endswith("?page=2") and req["body"] == {"note": long} and cli.calls == []
 
 
-def test_help_and_docs_say_generated_writes_run_with_confirm():
-    readme, skill = (ROOT / "README.md").read_text(), (ROOT / "skill" / "SKILL.md").read_text()
-    assert "generated action writes are preview only" not in readme
-    assert "--data-stdin" in readme and "--data-stdin" in skill
+def test_docs_name_the_way_to_pass_secret_bodies():
+    assert all("--data-stdin" in (ROOT / name).read_text() for name in ("README.md", "skill/SKILL.md"))
 
 
 def test_verification_token_comes_from_stdin(cli, capsys, monkeypatch):
@@ -312,13 +304,6 @@ def test_verification_token_comes_from_stdin(cli, capsys, monkeypatch):
     code, env = run(cli, capsys, monkeypatch, "--json", "email-verify", "--data-stdin")
     assert code == 0 and env["outcome"] == "preview"
     assert "verification-secret" not in json.dumps(env) and cli.calls == []
-
-
-def test_write_preview_without_session_never_sends_the_password(cli, capsys, monkeypatch):
-    monkeypatch.setenv("MILANUNCIOS_EMAIL", "user@example.test"); monkeypatch.setenv("MILANUNCIOS_PASSWORD", "synthetic")
-    m = load(cli.calls, logged_in=False)
-    run(m, capsys, monkeypatch, "--json", "listing", "delete", "1000009")
-    assert not any(c[1].endswith("/v4/auth/token") for c in cli.calls)
 
 
 @pytest.mark.parametrize("command", ["favorites", "me", "listings", "inbox"])

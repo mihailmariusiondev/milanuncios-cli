@@ -1,5 +1,5 @@
 """Chaos matrix: every failure mode ends in its documented exit code (3 auth, 4 upstream/drift, 5 STOP), never in a false ok.
-Rows that already live elsewhere: no session (test_cli::test_auth_error_without_session), 403/429/captcha stop and next-read block
+Rows that already live elsewhere: no session (test_login::test_no_credentials_and_no_jar_is_exit_3), 403/429/captcha stop and next-read block
 (test_tasks::test_stop_tells_agent_to_wait_and_blocks_the_next_read), network down (test_network_error_next_step_and_retry), required-field
 drift (test_required_fields_fail_at_their_path), 401 renewal (test_401_read_renews_once)."""
 import json
@@ -143,10 +143,9 @@ def test_only_the_expected_answer_counts_as_done(cli, capsys, monkeypatch, answe
     assert "milanuncios listings" in env["error"]["next_step"]
 
 
-@pytest.mark.parametrize("argv", [["listing", "pause", "910030001"], ["listing", "edit", "910030001", "--price", "7"], ["listing", "delete", "910030001"]])
-@pytest.mark.parametrize("after", ["unchanged", "gone", "blocked"])
+@pytest.mark.parametrize(("argv", "after"), [(["listing", *argv], after) for argv in (["pause", "910030001"], ["edit", "910030001", "--price", "7"], ["delete", "910030001"])
+                                            for after in ("unchanged", "gone", "blocked") if (argv[0], after) != ("delete", "gone")])  # a deleted ad that is gone is the success
 def test_a_change_accepted_but_not_shown_is_unconfirmed(cli, capsys, monkeypatch, argv, after):
-    if (argv[1], after) == ("delete", "gone"): return  # that is the success
     ads, wrote = fixture("ads.json"), []
     ads["ads"][0].update(location={"locality": {"id": 1}, "province": {"id": 1}}, description="d", price=5, category=507)
 
