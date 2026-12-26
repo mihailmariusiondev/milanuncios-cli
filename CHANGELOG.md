@@ -8,7 +8,7 @@
 - `listing edit ID` without a field is a usage error (exit 2), in the preview too. It sent the whole live ad again.
 - `listing pause` looks for the ad among the paused ones first when it reads it back, and `listing edit` first in the ad's own status: fewer requests.
 - `inbox` says that its unread count covers only the page read. The JSON keys are the same.
-- An id never changes the route: `.` and `..` are refused (exit 2), in the generated actions too, and `1/..` or `1?x=1` is sent as one quoted segment.
+- An id never changes the route: an id of only dots or spaces is refused (exit 2), in the generated actions too, and `1/..` or `1?x=1` is sent as one quoted segment.
 - A command builds only the parser it needs: less CPU at every start.
 - A repeated `--param` sends every value (`--param a=1 --param a=2`): only the last one reached the request.
 - In text mode a cut list (`listings`, `ads`, `search`, `inbox`, `chats`, `chat`) says so in one `hint:` line on stderr, with the flag that reads more. JSON output is the same.
