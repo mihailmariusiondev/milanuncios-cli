@@ -5,6 +5,7 @@ import os
 import io
 import json
 import sys
+import tomllib
 import types
 from pathlib import Path
 
@@ -326,6 +327,11 @@ def test_a_read_without_a_session_logs_in_with_the_password(cli, capsys, monkeyp
     m = load(cli.calls, logged_in=False); m.reply = cli.reply
     run(m, capsys, monkeypatch, "--json", command)
     assert any(c[1].endswith("/v4/auth/token") for c in cli.calls)  # was exit 3 "no Milanuncios session" without a request
+
+
+def test_the_uv_header_and_the_package_name_the_same_dependencies():
+    header = CLI.read_text(encoding="utf-8").split("# dependencies = ", 1)[1].split("\n", 1)[0]
+    assert json.loads(header) == tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
 
 
 def test_live_request_refused_outside_a_mise_install(cli, monkeypatch, capsys):

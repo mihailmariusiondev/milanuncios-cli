@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["requests==2.34.2", "yt-dlp==2026.11.23"]
+# dependencies = ["requests==2.34.2", "yt-dlp==2026.11.23", "cli-session @ git+https://github.com/mihailmariusiondev/cli-session@d5cc82c902300fa55abe18c05dacdce4bce75d2e"]
 # ///
 """Milanuncios client for agents: the web app's own gateways + Stream Chat (logged-in session, no browser). Paced like a person. Run `milanuncios COMMAND --help`; coverage table in COVERAGE.md."""
 import argparse, base64, fcntl, hashlib, io, json, math, mimetypes, os, random, re, shlex, signal, subprocess, sys, time, urllib.parse, uuid
@@ -142,6 +142,14 @@ def kv(items):
     return d
 
 
+def query(items):
+    """--param pairs -> dict for urlencode(doseq=True): a repeated key keeps every value, as a list."""
+    d = {}
+    for a in items:
+        for k, v in kv([a]).items(): d.setdefault(k, []).append(v)
+    return {k: v if len(v) > 1 else v[0] for k, v in d.items()}
+
+
 def note(msg):
     print(redact_text(msg), file=sys.stderr if JSON else sys.stdout)
 
@@ -206,14 +214,17 @@ def emit(**body):
     print(json.dumps({"schema_version": SCHEMA, "ok": True, "outcome": "ok", "exit_code": 0, "data": None, "error": None, **body}, ensure_ascii=False, indent=1))
 
 
-def out(data, lines=None, **extra):
-    """--json: {"schema_version":2,"ok":true,"outcome":"ok|preview","exit_code":0,"data":..,"error":null}; text mode: the human lines. A list also gets `truncated` and `next_cursor` (the page --cursor takes) beside `data` (CONTRACT rule 8)."""
+def out(data, lines=None, more=None, **extra):
+    """--json: {"schema_version":2,"ok":true,"outcome":"ok|preview","exit_code":0,"data":..,"error":null}; text mode: the human lines. A list also gets `truncated` and `next_cursor` (the page --cursor takes) beside `data` (CONTRACT rule 8).
+    Text mode says a cut list on stderr with how to get more: `more`, else the next page."""
     data = redact(data)
     if isinstance(data, list): extra = {"truncated": extra.get("next_page") is not None, "next_cursor": extra.get("next_page"), **extra}
     if DRIFT_WARNINGS: extra["warnings"] = DRIFT_WARNINGS.copy()
     if JSON: emit(data=data, **extra)
     else: print("\n".join(JWT.sub("[REDACTED]", l) for l in lines) if lines is not None else json.dumps(data, ensure_ascii=False, indent=1))
     if not JSON:
+        if more is None and extra.get("next_page"): more = f"for more add --page {extra['next_page']}"
+        if more: print(f"hint: list cut here; {more}", file=sys.stderr)
         for warning in DRIFT_WARNINGS:
             print(f"warning: {warning}", file=sys.stderr)
 
@@ -667,11 +678,11 @@ def search(s, args):
     for k, v in (("priceFrom", args.min_price), ("priceTo", args.max_price), ("category", args.category), ("province", args.province)):
         if v is not None: p[k] = v
     if args.shippable: p["isShippable"] = "true"
-    p.update(kv(args.param))
+    p.update(query(args.param))
     if not re.fullmatch("[1-9][0-9]?|100", str(p["limit"])): raise CliError("--param limit must be a whole number from 1 to 100", 2)  # the site gives at most 100: a larger step would skip ads
     per, by_page = int(p["limit"]), "offset" not in p
     if by_page: p["offset"] = (args.page - 1) * per  # the site ignores `page`: it answered page 1 again
-    d = gw(s, "GET", "searchapi", "/v1/listing?" + urllib.parse.urlencode(p))
+    d = gw(s, "GET", "searchapi", "/v1/listing?" + urllib.parse.urlencode(p, doseq=True))
     rows = [ad_row(a) for a in d.get("ads", [])]  # never trimmed, so no row is lost between --page values
     pg = d.get("pagination")
     pg = pg if isinstance(pg, dict) else {}
@@ -679,7 +690,7 @@ def search(s, args):
     hits = pg.get("totalHits")
     total = hits.get("value") if isinstance(hits, dict) else None
     out(rows, [f"{r['price']}  {r['title'][:70]}\n      {r['id']} {r['seller']} {r['url']}" for r in rows] + [f"{len(rows)} of {total} (page {pg.get('page')})"],
-        next_page=args.page + 1 if type(total) is int and args.page * per < total else None, total=total)
+        next_page=args.page + 1 if type(total) is int and args.page * per < total else None, total=total, more=None if by_page else "")  # --page does nothing beside --param offset
 
 
 def ads(s, args):
@@ -1186,7 +1197,8 @@ def chat(s, args):
     ask = min(args.limit + 1, 300); c = resolve(st, args.id, args.hidden, ask); cid = c["channel"]["id"]  # one more than shown tells a cut chat from one that ends here
     more = len(c["messages"]) >= ask; c["messages"] = c["messages"][-args.limit:]
     rows = rows_of(st, c); title = c["channel"]["extra_data"].get("name")
-    out({"id": cid, "with": other(st, c), "ad": title, "messages": rows, "truncated": more, "next_cursor": None}, [f"{other(st, c)} | {title} | {cid}"] + [f"{r['at']}  {r['from']}: {r['text']}" + "".join(f"  [{a['type']}] {a['url']}" for a in r.get("attachments", [])) for r in rows])
+    out({"id": cid, "with": other(st, c), "ad": title, "messages": rows, "truncated": more, "next_cursor": None}, [f"{other(st, c)} | {title} | {cid}"] + [f"{r['at']}  {r['from']}: {r['text']}" + "".join(f"  [{a['type']}] {a['url']}" for a in r.get("attachments", [])) for r in rows],
+        more=("for more add -n 300" if args.limit < 300 else "300 messages is the most one read gives") if more else None)
 
 
 ATTACH_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".pdf": "application/pdf"}  # the web chat's acceptedFiles (Messaging chunk)
@@ -1355,8 +1367,8 @@ GATED = {
 def table_read(s, args):
     svc, path, _, _ = READS[args.cmd]
     path = path.format(id=urllib.parse.quote(str(getattr(args, "id", "")), safe=",:"), me=s.uid)
-    extra = kv(args.param)
-    if extra: path += ("&" if "?" in path else "?") + urllib.parse.urlencode(extra)
+    extra = query(args.param)
+    if extra: path += ("&" if "?" in path else "?") + urllib.parse.urlencode(extra, doseq=True)
     out(gw(s, "GET", svc, path, headers={"mav": "2"} if args.cmd == "vip-ad" else {}))
 
 
@@ -1531,7 +1543,7 @@ add("profile", profile, "any user's public profile").add_argument("id")
 q = add("request", request, "raw GET on a gateway service"); q.add_argument("service"); q.add_argument("path")
 q = add("search", search, "search all of Milanuncios (pages of 30, --page P; --param limit=100 reads 100 in one request)"); q.add_argument("--page", "--cursor", type=bounded(10000), default=1); q.add_argument("text", nargs="?", default="")
 q.add_argument("--order", default="date", choices=["date", "relevance"]); q.add_argument("--min-price", type=int); q.add_argument("--max-price", type=int)
-q.add_argument("--category", type=int); q.add_argument("--province", type=int); q.add_argument("--shippable", action="store_true"); q.add_argument("--param", action="append", default=[], help="extra KEY=VALUE query param")
+q.add_argument("--category", type=int); q.add_argument("--province", type=int); q.add_argument("--shippable", action="store_true"); q.add_argument("--param", action="append", default=[], help="extra KEY=VALUE query param (repeatable)")
 for _n in ("ads", "listings"):  # listings: the family's task name (wallapop-cli), same command
     q = paged(add(_n, ads, "my ads (uuid, legacy id, status, reserved, photos)", parent=None if _n == "ads" else sub, listed=False), 20); q.add_argument("--status", default="ACTIVE", help="ACTIVE|PAUSED|... (PAUSED shows paused ads)"); q.add_argument("--keyword")
 add("ads-count", ads_count, "my ads per status")
@@ -1635,8 +1647,8 @@ def action(s, args):
         ids.insert(holes.index(me_hole), s.uid)
     if len(ids) != len(holes): raise CliError(f"{args.cmd} needs {len(holes)} id(s) for {route}", 2)
     for i, v in zip(holes, ids): parts[i] = urllib.parse.quote(str(v), safe=",:")
-    path, extra = "/" + "/".join(parts), kv(args.param)
-    if extra: path += "?" + urllib.parse.urlencode(extra)
+    path, extra = "/" + "/".join(parts), query(args.param)
+    if extra: path += "?" + urllib.parse.urlencode(extra, doseq=True)
     try: data = json.loads(args.data) if args.data else None
     except ValueError: raise CliError("--data is not valid JSON", 2)
     if method == "GET" and mode == "live": return out(gw(s, "GET", svc, path))

@@ -6,14 +6,23 @@ A command-line tool for Milanuncios, made for agents and scripts: search, your a
 
 ## Install
 
-From a checkout with Python 3.11 or later:
+With [mise](https://mise.jdx.dev) and [uv](https://docs.astral.sh/uv/):
+
+```sh
+mise use -g "pipx:git+https://github.com/mihailmariusiondev/milanuncios-cli.git"
+```
+
+Commands that contact Milanuncios run only from this install, in mise's default data directory (`~/.local/share/mise`). Every other copy refuses them before anything is sent (exit 1) and runs only what is offline: `--help`, `doctor`, `drift`, `selftest` and the previews of writes.
+
+For that offline use, or to work on the code, from a checkout with Python 3.11 or later:
 
 ```sh
 git clone https://github.com/mihailmariusiondev/milanuncios-cli.git && cd milanuncios-cli
+python3 -m venv .venv && . .venv/bin/activate
 python3 -m pip install .
 ```
 
-Use an activated virtual environment if your system manages its Python installation.
+With uv the `milanuncios` file of the checkout also runs in place (`./milanuncios --help`).
 
 ## Commands
 
@@ -172,7 +181,7 @@ Login is the web app's own: `POST authentication.gw.milanuncios.com/v4/auth/toke
 **Session start.** The session starts from the user's signed-in Chrome cookies: the CLI copies the cookie set from the Chrome profile's files on disk once, when no cookie jar exists (no browser is started), and reuses it from the jar afterwards. When the site stops accepting the session the command exits 5 with that explanation, and deleting the cookie jar makes the next run import a fresh one from the profile. The gateway calls (reads, writes, chat, publishing) use the jar.
 
 ## Pacing and halt
-Every list command reads the one page you ask for (`--page P`). The lookups that walk pages (an ad by title or uuid, a chat by name) read at most **20 pages per run** (50 rows each) and then stop with exit 4 and a `next_step` that names the exact id to use (`milanuncios ads --page P`, `milanuncios inbox`); a chat id is queried directly and walks nothing.
+Every list command reads the one page you ask for (`--page P`); in text mode a cut list says so in a `hint:` line on stderr, with the flag that reads more. The lookups that walk pages (an ad by title or uuid, a chat by name) read at most **20 pages per run** (50 rows each) and then stop with exit 4 and a `next_step` that names the exact id to use (`milanuncios ads --page P`, `milanuncios inbox`); a chat id is queried directly and walks nothing.
 One request at a time, **15-20 s apart** (jittered), clock shared by every process (`clock` in the state dir); the clock's `flock` is held through the request and the cool-down is checked while holding it. The first 403, 429 or captcha (a captcha content type, or an HTML page mentioning it; a JSON answer that contains the word is not a STOP), stops the command with exit 5 (6 when it answers a write, which may have landed) and writes a cool-down (`Retry-After` as sent but 60 s at least, else 1 h; no 6 h cap) that refuses every later request, from any process, until it ends; `doctor` shows it (`data.halt`) and `doctor --live` exits 5 while it runs. After it ends try ONE read; if blocked again, report it. Never retry or loop; no parallel Milanuncios automation; writes are never retried (session renewal applies to reads only).
 
 ## Output contract

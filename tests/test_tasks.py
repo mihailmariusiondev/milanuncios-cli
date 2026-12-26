@@ -391,6 +391,33 @@ def test_every_list_says_whether_it_was_cut(cli, capsys, monkeypatch):
     assert cut(run(cli, capsys, monkeypatch, "--json", "chat", channel["channel"]["id"], "-n", "2")[1]["data"]) == (False, None)
 
 
+def test_a_cut_list_says_so_in_text_mode_on_stderr_only(cli, capsys, monkeypatch):
+    ads, chats, search = fixture("ads.json")["ads"][:1] * 2, fixture("channels.json"), fixture("search.json")
+    channel = chats["channels"][0]
+    channel["messages"] = [{**channel["messages"][0], "id": x} for x in ("older", "newer")]
+    n = len(chats["channels"])
+    search["pagination"]["totalHits"]["value"] = 61
+    cli.reply = lambda _, url: Resp(body={"sessionToken": "synthetic"} if url.endswith("/session-token") else chats if "/channels" in url else search if "searchapi" in url else {"ads": ads})
+    for argv, more in ((("ads", "-n", "1"), "add --page 2"), (("listings", "-n", "2", "--page", "3"), "add --page 4"), (("listings", "-n", "2"), None),
+                       (("search", "bici"), "add --page 2"), (("search", "bici", "--param", "limit=61"), None), (("search", "bici", "--param", "offset=30"), None),
+                       (("inbox", "-n", str(n)), "add --page 2"), (("inbox", "-n", str(n + 1)), None), (("chats", "-n", str(n)), "add --page 2"),
+                       (("chat", channel["channel"]["id"], "-n", "1"), "add -n 300"), (("chat", channel["channel"]["id"], "-n", "2"), None)):
+        monkeypatch.setattr("sys.argv", ["milanuncios", *argv])
+        assert cli.main() == 0
+        said = capsys.readouterr()
+        assert said.err == (f"hint: list cut here; for more {more}\n" if more else "") and "hint:" not in said.out, argv
+        monkeypatch.setattr("sys.argv", ["milanuncios", "--json", *argv])
+        assert cli.main() == 0 and capsys.readouterr().err == ""
+
+
+def test_a_repeated_param_sends_every_value(cli, capsys, monkeypatch):
+    sent = lambda: [(k, v) for k, v in parse_qsl(urlsplit(cli.calls[-1][1]).query) if k in ("a", "b")]
+    for argv in (("search", "bici"), ("transactions-latest",), ("addetail-classifieds", "1")):
+        run(cli, capsys, monkeypatch, "--json", *argv, "--param", "a=1", "--param", "b=x y", "--param", "a=2")
+        assert sorted(sent()) == [("a", "1"), ("a", "2"), ("b", "x y")]
+    assert run(cli, capsys, monkeypatch, "--json", "search", "bici", "--param", "limit=10", "--param", "limit=20")[0] == 2
+
+
 def test_explicit_preview_overrides_execute_flag(cli, capsys, monkeypatch):
     code, env = run(cli, capsys, monkeypatch, "--json", "--confirm", "favorite", "123",
                     "--dry-run")
