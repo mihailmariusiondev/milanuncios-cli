@@ -207,6 +207,7 @@ Ad ids: `ads` shows the uuid and the legacy id; management commands take the leg
 ## Checks (no network unless stated)
 
 `milanuncios selftest` checks diagnostics, drift references and offline previews. `milanuncios selftest --live` checks the read tasks, discovers IDs from search, your listings and inbox, and uses the shared request clock. It stops probing on a service block and returns a nonzero exit when any check fails. Use `--json` for per-command results (`data.checks` on success, `checks` alongside the failure envelope).
+- `uv run --locked python tools/check-secrets.py ./milanuncios` : leak test, exit 1 if a synthetic token or password reaches any output, preview or error (HTTP 200 and 500, text and `--json`). The tests run it.
 
 ## Publish one ad
 
