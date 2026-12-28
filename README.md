@@ -27,7 +27,6 @@ git clone https://github.com/mihailmariusiondev/milanuncios-cli.git && cd milanu
 
 The task names align with wallapop-cli where both tools perform the same operation. The companion skill is in `skill/`.
 
-<!-- command-inventory:start -->
 ```text
 usage: milanuncios [-h] [--json] [--confirm] [--dry-run] [--version] COMMAND ...
 
@@ -139,7 +138,6 @@ options:
 
 Exit codes: 0 ok or offline preview; 1 local failure (bad local input, unexpected response shape); 2 usage; 3 authentication: not logged in or session expired; 4 response drift, upstream unavailable or rejected; 5 STOP: HTTP 403/429 or captcha; cool-down stored, every later command halts; 6 a write that may have landed (unconfirmed: read it back, never retry). Every write previews offline unless --confirm (abbreviated flags are rejected). Pagination: -n/--limit N, --page P (= --cursor, next_cursor of the previous page).
 ```
-<!-- command-inventory:end -->
 
 ## Examples
 

@@ -8,7 +8,6 @@ Skill: `skill/SKILL.md`
 | Install | `uv sync --locked --group dev` |
 | Test | `uv run --locked pytest` |
 | Test one | `uv run --locked pytest tests/test_cli.py -k NAME` |
-| Command inventory | `uv run --locked python scripts/command-inventory.py` (CI runs it with `--check`) |
 
 ## Runtime
 - Python 3.11+, uv. Account commands log in over plain HTTP with `MILANUNCIOS_EMAIL`/`MILANUNCIOS_PASSWORD` (environment or `MILANUNCIOS_ENV_FILE`; `MILANUNCIOS_ACCOUNT=NAME` selects `MILANUNCIOS_NAME_*`); no browser is ever started. Live requests are refused outside a mise install.
