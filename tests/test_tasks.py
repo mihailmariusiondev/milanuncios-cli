@@ -671,6 +671,22 @@ def test_reply_held_by_moderation_is_reported_not_failed(cli, capsys, monkeypatc
     assert (code, env["outcome"], env["data"]["pending_moderation"]) == (0, "ok", True)
 
 
+def test_chat_shows_what_moderation_holds_marked_as_held(cli, capsys, monkeypatch):
+    def message(mid, text, minute, user):
+        return {"id": mid, "type": "regular", "text": text, "created_at": f"2026-12-14T10:{minute:02}:00Z", "user": {"id": user}}
+
+    def request(session, method, url, **kw):
+        if url.endswith("/session-token"):
+            return Resp(body={"sessionToken": "synthetic"})
+        channel = {"channel": {"id": "synthetic-channel", "config": {}, "extra_data": {}}, "members": [], "messages": [message("a", "hola", 0, "2000002"), message("c", "sigue ahi?", 9, "2000002")],
+                   "pending_messages": [{"message": message("b", "si", 5, "1000001")}]}
+        return Resp(body={"channels": [channel]})
+
+    monkeypatch.setattr(requests.Session, "request", request)
+    code, env = run(cli, capsys, monkeypatch, "--json", "chat", "synthetic-channel")
+    assert [(m["id"], m["from"], m.get("held", False)) for m in env["data"]["messages"]] == [("a", "2000002", False), ("b", "me", True), ("c", "2000002", False)]
+
+
 def test_chat_block_unblock_and_attachment_previews_send_nothing(cli, capsys, monkeypatch, tmp_path):
     for verb in ("block", "unblock"):
         code, env = run(cli, capsys, monkeypatch, "--json", verb, "700123456")

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `chat` also shows what the chat's moderation still holds, marked `held` (only you see it): it showed the released messages alone, so a message just sent looked lost.
 - `listing edit` keeps the photos and checks them when it reads the ad back, both from the ad's photo list (`listing photos`): the list of ads can miss a new photo for an hour. It sent the ad without them, the site removed them, and the command said `ok`.
 - `ads` no longer warns about an ad without price (a service ad).
 - The scripts and lists that rebuilt the inventory are gone: `docs/routes.jsonl`, `docs/actions.tsv`, `docs/contracts.tsv`, `docs/retired-commands.tsv`, `tools/inventory.py` and `tools/probe-contracts.py`; its `--secrets` check is now `tools/check-secrets.py`, and the tests run it. `docs/COVERAGE.md` is now part of `COVERAGE.md`, which also says how to find new routes. The commands and their output are the same. In `docs/inventory.tsv` a new last column, `api`, holds the name of the command generated from that row.

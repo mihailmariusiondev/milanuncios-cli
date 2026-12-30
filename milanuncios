@@ -1214,8 +1214,9 @@ def chat(s, args):
     st = stream_session(s)
     ask = min(args.limit + 1, 300); c = resolve(st, args.id, args.hidden, ask); cid = c["channel"]["id"]  # one more than shown tells a cut chat from one that ends here
     more = len(c["messages"]) >= ask; c["messages"] = c["messages"][-args.limit:]
-    rows = rows_of(st, c); title = c["channel"]["extra_data"].get("name")
-    out({"id": cid, "with": other(st, c), "ad": title, "messages": rows, "truncated": more, "next_cursor": None}, [f"{other(st, c)} | {title} | {cid}"] + [f"{r['at']}  {r['from']}: {r['text']}" + "".join(f"  [{a['type']}] {a['url']}" for a in r.get("attachments", [])) for r in rows],
+    held = [r | {"held": True} for r in rows_of(st, c, pending=True)]  # sent and seen only by me until moderation releases them
+    rows = sorted(rows_of(st, c) + held, key=lambda r: r["at"]); title = c["channel"]["extra_data"].get("name")
+    out({"id": cid, "with": other(st, c), "ad": title, "messages": rows, "truncated": more, "next_cursor": None}, [f"{other(st, c)} | {title} | {cid}"] + [f"{r['at']}  {r['from']}: {r['text']}" + ("  (held by moderation: only you see it)" if r.get("held") else "") + "".join(f"  [{a['type']}] {a['url']}" for a in r.get("attachments", [])) for r in rows],
         more=("for more add -n 300" if args.limit < 300 else "300 messages is the most one read gives") if more else None)
 
 
