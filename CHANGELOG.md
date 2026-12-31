@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `mensajes-contactaranunciante-post`, the contact form of an ad without chat (`contactable: false` in `item`), sends the version header the web sends: the site answered `client too old`. When the site asks for the letters of a picture, the command says so and that nothing was sent.
 - `chat` also shows what the chat's moderation still holds, marked `held` (only you see it): it showed the released messages alone, so a message just sent looked lost.
 - `listing edit` keeps the photos and checks them when it reads the ad back, both from the ad's photo list (`listing photos`): the list of ads can miss a new photo for an hour. It sent the ad without them, the site removed them, and the command said `ok`.
 - `ads` no longer warns about an ad without price (a service ad).

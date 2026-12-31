@@ -1676,7 +1676,11 @@ def action(s, args):
     except ValueError: raise CliError("--data is not valid JSON", 2)
     if method == "GET" and mode == "live": return out(gw(s, "GET", svc, path))
     if method == "GET": raise CliError(f"{args.cmd} is not a proven read; it has no executable form", 2)
-    r = gw(s, method, svc, path, json=data, write=True)  # preview unless --confirm
+    form = route.endswith("/contactarAnunciante.php")  # the contact form of an ad without chat (`contactable` false in `item`)
+    r = gw(s, method, svc, path, json=data, write=True, headers={"mav": "1"} if form else {})  # preview unless --confirm
+    if form and isinstance(r, dict) and r.get("data"):  # the web shows the picture this names and sends again with its letters
+        STAGES[-1]["landed"] = False
+        raise CliError("the site asks for the letters of a picture (captcha) before it takes this message: nothing was sent", 4)
     done(f"{args.cmd}: ok", response=r)
 
 

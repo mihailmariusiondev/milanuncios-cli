@@ -118,6 +118,14 @@ def test_contact_and_renew_answered_by_the_api_are_ok(cli, capsys, monkeypatch, 
     assert (code, env["ok"], cli.write_happened()) == (0, True, True)
 
 
+@pytest.mark.parametrize("data, code, landed", [(None, 0, True), ("synthetic-picture-key", 4, False)])
+def test_the_contact_form_tells_a_sent_message_from_a_picture_to_copy(cli, capsys, monkeypatch, data, code, landed):
+    seen = []
+    cli.reply = lambda method, url: seen.append(url) or Resp(body={"status": "ok", "data": data})
+    got, env = run(cli, capsys, monkeypatch, "--json", "mensajes-contactaranunciante-post", "--data", '{"id": "555", "nombre": "Ana", "email": "ana@example.com", "mensaje": "hola"}', "--confirm")
+    assert (got, env["ok"], cli.write_happened(), len(seen)) == (code, code == 0, landed, 1), env
+
+
 @pytest.mark.parametrize("stop", ["bug", "interrupt", "sigterm"])
 def test_whatever_stops_the_command_once_the_write_left_is_unconfirmed(cli, capsys, monkeypatch, stop):
     def reply(method, url):
