@@ -12,7 +12,7 @@ from datetime import datetime
 import requests
 from cli_session import Busy, require_installed
 from cli_session.chrome import chrome_cookies as profile_cookies, chrome_major
-from cli_session.pacing import Count, cooldown_seconds
+from cli_session.pacing import Count, cooldown_seconds, seconds_to_room
 from cli_session.cli import hint
 
 CONFIG_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "milanuncios-cli/config")
@@ -84,13 +84,33 @@ def halt_until():
     except (OSError, ValueError): return 0.0
 
 
-def count_request():
-    """Adds this request to the account's total, shared with every program that asks Milanuncios. No room under a cap of the user's within 10 minutes
-    stops the command with nothing sent; once a write has left, its proving reads go at once."""
-    try: Count("milanuncios", ACCOUNT.lower()).take(deadline=time.time() + 600, over_cap=bool(STAGES))
+PATIENCE = 150  # a caller gives a command 180 s: a wait for room in the count ends before that, as «busy»
+
+
+def busy(until):
+    return CliError("busy: the request count of this account is at its limit; nothing was sent", 5, None,
+                    f"try again after {datetime.fromtimestamp(until):%Y-%m-%d %H:%M:%S}", outcome="busy")
+
+
+def wait_for_room():
+    """Waits, with no lock held, until the account's count has room for a request; adds nothing. Raises busy when that is over PATIENCE away."""
+    count, deadline = Count("milanuncios", ACCOUNT.lower()), time.time() + PATIENCE
+    while not STAGES:  # once a write has left, its proving reads go at once
+        caps, weights = count.figures()
+        now = time.time()
+        spent = [row for row in count.spent() if row[0] <= now]
+        delay = max((seconds_to_room(spent, now, window, cap, weights.get("request", 1)) for window, cap in caps.items()), default=0)
+        if not delay: return
+        if now + delay > deadline: raise busy(now + delay)
+        time.sleep(min(delay, 60))
+
+
+def count_request(*, held=False):
+    """Adds this request to the account's total, shared with every program that asks Milanuncios. Room was waited for before the lock; `held` (a token
+    renewal inside a slot) and the reads that prove a write are counted and go."""
+    try: Count("milanuncios", ACCOUNT.lower()).take(deadline=time.time() + 5, over_cap=held or bool(STAGES))
     except Busy as e:
-        raise CliError("busy: the request count of this account is at its limit; nothing was sent", 5, None,
-                       f"try again after {datetime.fromtimestamp(e.until):%Y-%m-%d %H:%M:%S}", outcome="busy") from None
+        raise busy(e.until) from None
 
 
 @contextmanager
@@ -102,13 +122,14 @@ def pace(*, held=False):
     require_installed()
     os.makedirs(STATE, exist_ok=True)
     clock = os.path.join(STATE, "clock")
+    if not held: wait_for_room()
     with open(clock, "a") as f:
         if not held: fcntl.flock(f, fcntl.LOCK_EX)  # concurrent processes queue here
         if time.time() < (until := halt_until()):
             raise CliError(f"halted: Milanuncios blocked us; cool-down for another {int(until - time.time())} s", 5, None, f"wait until {datetime.fromtimestamp(until):%Y-%m-%d %H:%M:%S}, then try ONE read; if blocked again, see `doctor` and README Troubleshooting")
         last = os.fstat(f.fileno()).st_mtime
         if not held and last + (gap := random.uniform(15, 20)) > time.time(): time.sleep(last + gap - time.time())
-        count_request()
+        count_request(held=held)
         os.utime(clock)  # mtime = start of the latest request
         yield
         if held: os.utime(clock)  # the request it was for starts now
@@ -1782,13 +1803,13 @@ NEXT_STEP = {1: "check the input; run the raw `request` command to inspect a res
 
 
 def fail(e):
-    if e.code == 5 and time.time() >= halt_until(): halt(3600)  # a STOP raised without a stored cool-down gets one
+    if e.code == 5 and e.outcome != "busy" and time.time() >= halt_until(): halt(3600)  # a STOP raised without a stored cool-down gets one; a full count is no stop
     wrote = write_happened()
     if STAGES and STAGES[-1]["landed"]: wrote = None  # the last write was accepted and then something failed: the read-back does not show it
     if wrote is None: e.code, e.hint = 6, "not confirmed, the write may have landed: " + ("wait for the cool-down (`milanuncios doctor` shows it), then " if e.code == 5 else "") + "read it back (`milanuncios listing show ID`, `milanuncios listings` after a create, or `milanuncios chat ID`) before repeating anything"
     if JSON:
         code = "upstream" if wrote is None else e.outcome or SLUG.get(e.code, "error")
-        emit(ok=False, outcome="unconfirmed" if wrote is None else code, exit_code=e.code, error={"code": code, "message": redact_text(str(e)), "retryable": code == "busy" or code == "upstream_error" and not STAGES and (e.http is None or e.http >= 500 or e.http == 408), "write_happened": "unknown" if wrote is None else wrote, "writes": STAGES or None,
+        emit(ok=False, outcome="unconfirmed" if wrote is None else code, exit_code=e.code, error={"code": code, **({"reason": "busy"} if code == "busy" else {}), "message": redact_text(str(e)), "retryable": code == "busy" or code == "upstream_error" and not STAGES and (e.http is None or e.http >= 500 or e.http == 408), "write_happened": "unknown" if wrote is None else wrote, "writes": STAGES or None,
                                                              "next_step": e.hint or NEXT_STEP.get(e.code),
                                                              "http": e.http, "hint": e.hint})
     else: print(redact_text(f"error: {e}") + (f"\nhint: {e.hint}" if e.hint else ""), file=sys.stderr)

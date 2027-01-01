@@ -340,3 +340,32 @@ def test_every_request_is_counted_and_a_full_count_says_busy_and_sends_nothing(t
     assert (stop.value.code, stop.value.outcome, len(sent)) == (5, "busy", 1)
     cli.STAGES.append({"request": "POST x", "landed": True})  # a write has left: the read that proves it goes
     assert cli.send(session, "GET", "https://example.invalid/x") == {} and len(sent) == 2
+
+
+def test_a_full_count_says_busy_in_reason_and_waits_without_the_lock(cli, capsys, monkeypatch, tmp_path):
+    import fcntl
+    import json as js
+
+    from cli_session import pacing
+
+    pacing.CAPS.write_text(js.dumps({"milanuncios": {"hour": 1}}))
+    pacing.Count("milanuncios", cli.ACCOUNT.lower()).take()
+    code, out = run(cli, capsys, monkeypatch, "ads-count", "--json")
+    assert (code, out["outcome"], out["error"]["reason"], out["error"]["write_happened"]) == (5, "busy", "busy", False)
+    assert cli.calls == [] and not cli.halt_until()  # a full count halts nothing
+
+    locked = []
+
+    def nap(seconds):  # room appears during the wait: the clock file must be free meanwhile
+        if locked:
+            return  # the pause between two requests is taken inside the slot, as always
+        with open(tmp_path / "clock", "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        locked.append(seconds)
+        pacing.CAPS.write_text("{}")
+
+    pacing.CAPS.write_text(js.dumps({"milanuncios": {"30s": 1}}))
+    cli.reply = lambda *_: Resp(body={"classifiedsCount": {"active": 1, "paused": 0, "soldOnSite": 0}})
+    cli.time = types.SimpleNamespace(sleep=nap, time=__import__("time").time)
+    code, out = run(cli, capsys, monkeypatch, "ads-count", "--json")
+    assert code == 0 and locked and len(cli.calls) == 1

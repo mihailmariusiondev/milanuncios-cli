@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Every request is added to the account's shared count (`cli_session.pacing.Count`); a cap written for it that has no room in 10 minutes ends the command with `busy` (exit 5), nothing sent.
+- A full count answers with `error.reason` «busy», is waited for up to 150 s with no lock held, and starts no cool-down (it halted the account for an hour).
+- Every request is added to the account's shared count (`cli_session.pacing.Count`); a cap written for it that has no room in time ends the command with `busy` (exit 5), nothing sent.
 - The Chrome cookies are read by cli-session 0.2.0; `yt-dlp` is its dependency now.
 - A credentials file that cannot be read is said on stderr.
 - `mensajes-contactaranunciante-post`, the contact form of an ad without chat (`contactable: false` in `item`), sends the version header the web sends: the site answered `client too old`. When the site asks for the letters of a picture, the command says so and that nothing was sent.
