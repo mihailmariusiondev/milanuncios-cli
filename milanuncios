@@ -1536,7 +1536,27 @@ class Parser(argparse.ArgumentParser):
 ARGV = []  # the arguments being parsed: a usage error's hint quotes them with the typo fixed
 
 
-p = Parser(prog="milanuncios", formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__, epilog="Exit codes: " + "; ".join(f"{k} {v}" for k, v in EXITS.items()) + ". Every write previews offline unless --confirm (abbreviated flags are rejected). Pagination: -n/--limit N, --page P (= --cursor, next_cursor of the previous page).")
+HELP_NOTES = r"""
+
+Using it:
+- `--json doctor` first (offline). data.halt.active: the site blocked us (403, 429, captcha) and every live command refuses until data.halt.until. It logs in over HTTP by itself with MILANUNCIOS_EMAIL / MILANUNCIOS_PASSWORD (or MILANUNCIOS_<ACCOUNT>_), never a browser; account reads renew the session and retry once after a 401: when that fails follow next_step.
+- Requests are paced across all processes: a command with several requests (me, a lookup by title or name) takes minutes. One command at a time, never in parallel or in a loop.
+- Exit 5: report it and wait; after the cool-down try ONE read, and if it blocks again report it. An interruption page means the saved session is stale and the Chrome profile holds no newer one: open milanuncios.com once in that Chrome, wait, then one read.
+- search, item and profile work logged out; the rest needs the login. inbox and chats cover only the page read (truncated, or a hint: line on stderr): -n, --page P.
+- chat rows keep stable keys (id, with, ad, unread, last_at, last_from, last, last_id) for scripts. A message of yours with held true was sent and waits for moderation: never send it again.
+- AD_ID is the legacy id, the uuid or a unique part of the title; prefer ids (a lookup by title or chat name walks a limited number of pages, then exit 4 with the id to pass). My ads are `listings` (there is no `listing list`).
+- New ad: `listing options --category CAT`, then `listing create ... --photo ...` as a preview (it prints content_sha256), then once with --confirm --approval-digest <content_sha256>.
+- `request SERVICE PATH` is a GET-only escape hatch; named reads (`api --help`) come first. Routes and their commands: docs/inventory.tsv. When `drift --live` reports a change, update the inventory (COVERAGE.md) before trusting old routes.
+
+Writing:
+- A preview prints method, full URL and body (session headers are added only when executing; secrets show as [REDACTED]) and touches no network; a partial id or title shows as <legacy-id-of:KEY>. Show it to the user and add --confirm only for a change approved with that exact content (reply, mark-read, delete-message and listing delete included). Secret-looking keys in --data, --param, --target or --attr are refused: pipe the body with --data-stdin.
+- `listing resume` and `listing create --confirm` publish publicly: only on the user's yes. Never mass-publish; check `listings` before repeating a create.
+- A write is never retried: exit 6 unconfirmed (a 403, 429 or captcha on the write too): read the ad or chat back first; error.writes[] says which request landed.
+
+Scripts:
+- Read ok, outcome, exit_code and next_step, not the message text. In a pipe use `set -o pipefail`; never `| head -c` the JSON: use jq or -n."""
+
+p = Parser(prog="milanuncios", formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__, epilog="Exit codes: " + "; ".join(f"{k} {v}" for k, v in EXITS.items()) + ". Every write previews offline unless --confirm (abbreviated flags are rejected). Pagination: -n/--limit N, --page P (= --cursor, next_cursor of the previous page)." + HELP_NOTES)
 p.add_argument("--json", action="store_true", help='machine output: {"schema_version":2,"ok":true,"outcome":"ok|preview","exit_code":0,"data":..,"error":null}, and "truncated" and "next_cursor" with a list; errors {"ok":false,"outcome":SLUG,"exit_code":N,"data":null,"error":{code:SLUG,message,retryable,write_happened,writes,next_step,http,hint}}; accepted before or after the command')
 p.add_argument("--confirm", action="store_true", help="execute writes; without it every write only previews (method, URL, body)")
 p.add_argument("--dry-run", action="store_true", help="explicit preview (the default); wins over --confirm")
