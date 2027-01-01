@@ -111,7 +111,7 @@ for n in names:
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
             try: m.main()
             except SystemExit: pass
-            except Exception: pass
+            except Exception as e: print(repr(e))  # noqa: BLE001 - a traceback would show it: checked for leaks like the rest
         leaks += [(n, " ".join(js + dry), "HTTP200" if not fail else f"HTTP500/{fail}", mk) for mk in sorted(set(re.findall(MARK + r"\w", buf.getvalue())))]
         leaks += [(n, " ".join(js + dry), "HTTP200" if not fail else f"HTTP500/{fail}", "abc12") for _ in [0] if "abc12" in buf.getvalue()]
         if "eyJ" + MARK in buf.getvalue(): leaks.append((n, " ".join(js + dry), "jwt", "eyJ"))

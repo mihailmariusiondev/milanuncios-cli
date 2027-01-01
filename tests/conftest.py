@@ -16,3 +16,11 @@ def checkout_counts_as_installed(monkeypatch):
 
     from cli_session import installed
     monkeypatch.setattr(installed, "INSTALLS", Path(installed.__file__).resolve().parent.parent)
+
+
+@pytest.fixture(autouse=True)
+def own_counts(monkeypatch, tmp_path):
+    """The shared request count and its caps live under the real home: a test has its own."""
+    from cli_session import pacing
+    monkeypatch.setattr(pacing, "COUNTS", tmp_path / "counts")
+    monkeypatch.setattr(pacing, "CAPS", tmp_path / "caps.json")

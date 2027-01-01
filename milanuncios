@@ -1,18 +1,18 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["requests==2.34.2", "yt-dlp==2026.11.23", "cli-session @ git+https://github.com/mihailmariusiondev/cli-session@d5cc82c902300fa55abe18c05dacdce4bce75d2e"]
+# dependencies = ["requests==2.34.2", "cli-session @ git+https://github.com/mihailmariusiondev/cli-session@cddc8d076c4f55ae123e18b930176275a1a4174b"]
 # ///
 """Milanuncios client for agents: the web app's own gateways + Stream Chat (logged-in session, no browser). Paced like a person. Run `milanuncios COMMAND --help`; coverage table in COVERAGE.md."""
 import argparse, base64, fcntl, hashlib, io, json, math, mimetypes, os, random, re, shlex, signal, subprocess, sys, time, urllib.parse, uuid
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from datetime import datetime
 import requests
-from cli_session import require_installed
-from cli_session.chrome import chrome_major
-from cli_session.pacing import cooldown_seconds
+from cli_session import Busy, require_installed
+from cli_session.chrome import chrome_cookies as profile_cookies, chrome_major
+from cli_session.pacing import Count, cooldown_seconds
 from cli_session.cli import hint
 
 CONFIG_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "milanuncios-cli/config")
@@ -84,6 +84,15 @@ def halt_until():
     except (OSError, ValueError): return 0.0
 
 
+def count_request():
+    """Adds this request to the account's total, shared with every program that asks Milanuncios. No room under a cap of the user's within 10 minutes
+    stops the command with nothing sent; once a write has left, its proving reads go at once."""
+    try: Count("milanuncios", ACCOUNT.lower()).take(deadline=time.time() + 600, over_cap=bool(STAGES))
+    except Busy as e:
+        raise CliError("busy: the request count of this account is at its limit; nothing was sent", 5, None,
+                       f"try again after {datetime.fromtimestamp(e.until):%Y-%m-%d %H:%M:%S}", outcome="busy") from None
+
+
 @contextmanager
 def pace(*, held=False):
     """Milanuncios blocks fast clients: one request at a time, 15-20 s apart (jittered), on a clock shared by every process. The flock is held through
@@ -99,6 +108,7 @@ def pace(*, held=False):
             raise CliError(f"halted: Milanuncios blocked us; cool-down for another {int(until - time.time())} s", 5, None, f"wait until {datetime.fromtimestamp(until):%Y-%m-%d %H:%M:%S}, then try ONE read; if blocked again, see `doctor` and README Troubleshooting")
         last = os.fstat(f.fileno()).st_mtime
         if not held and last + (gap := random.uniform(15, 20)) > time.time(): time.sleep(last + gap - time.time())
+        count_request()
         os.utime(clock)  # mtime = start of the latest request
         yield
         if held: os.utime(clock)  # the request it was for starts now
@@ -247,13 +257,10 @@ def when(iso):
 # --- auth -----------------------------------------------------------------------------------------
 
 def chrome_cookies():
-    """One-time bootstrap source: the Milanuncios cookies of a logged-in Chrome profile (the session starts from them)."""
-    from yt_dlp.cookies import extract_cookies_from_browser
-    try:
-        jar = extract_cookies_from_browser("chrome", os.path.join(PROFILE, "Default"))  # not the user-data dir: yt-dlp would take the newest Cookies of any profile
-    except Exception:  # no such profile or an unreadable or undecryptable store: no cookies, the caller carries on (a 403 must still reach halt())
-        return {}
-    return {c.name: c for c in jar if c.domain.lstrip(".") in ("milanuncios.com", "www.milanuncios.com")}
+    """One-time bootstrap source: the Milanuncios cookies of a logged-in Chrome profile (the session starts from them). No such profile or an
+    unreadable store gives none and the caller carries on: a 403 must still reach halt()."""
+    return {c["name"]: SimpleNamespace(value=c["value"], expires=c["expires"]) for c in profile_cookies(PROFILE, "milanuncios.com")
+            if c["domain"].lstrip(".") in ("milanuncios.com", "www.milanuncios.com")}
 
 
 def recopy(s, names):
@@ -272,8 +279,8 @@ def recopy(s, names):
 
 
 def unix(expires):
-    """Chrome hands over microseconds since 1601; a session cookie has none (or -1)."""
-    return (expires // 1_000_000 - 11644473600 if expires > 1e14 else expires) if expires and expires > 0 else None
+    """A session cookie has no expiry (None, or -1 from the Chrome reader)."""
+    return expires if expires and expires > 0 else None
 
 
 def save_jar(ck):
@@ -309,7 +316,7 @@ def credentials():
             for line in Path(ENV_FILE).read_text().splitlines():
                 key, _, value = line.partition("=")
                 if key.strip() in names and key.strip() not in found: found[key.strip()] = (shlex.split(value) or [""])[0]
-        except (OSError, ValueError): pass
+        except (OSError, ValueError) as e: note(f"warning: cannot read MILANUNCIOS_ENV_FILE ({type(e).__name__})")
     return tuple(found.get(n) for n in names)
 
 
@@ -522,7 +529,7 @@ def _send(s, method, url, **kw):
         try:
             r = s.request(method, url, timeout=30, allow_redirects=method == "GET" and redirects, **kw)
         except requests.RequestException as e:
-            raise CliError(f"{what}: network error ({type(e).__name__})" + ("; the write may have landed" if write else ""), 4)
+            raise CliError(f"{what}: network error ({type(e).__name__})" + ("; the write may have landed" if write else ""), 4) from None
         if write and 200 <= r.status_code < 300 and answered(r): stage["landed"] = True
         elif write and 400 <= r.status_code < 500 and r.status_code not in (403, 408, 429) and not captcha(r): stage["landed"] = False  # rejected: nothing changed; a block may follow an applied write
         if r.status_code in (403, 429) or captcha(r):
@@ -596,7 +603,7 @@ def doctor(args):
                         "asc_expires": datetime.fromtimestamp(expires).isoformat(timespec="minutes") if expires else None,
                         "refresh_present": "ma_refresh_token" in jar, "bot_check_present": "reese84" in jar}
         if "ma_uid" not in jar and not rep["credentials_set"]: rep["missing_setup"].append(LOGIN_STEP)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - doctor reports whatever stops it
         rep["missing_setup"].append(f"cookie source unreadable ({type(e).__name__})")
     if rep["halt"]["active"]: rep["missing_setup"].append("cool-down active after a 403/429/captcha: wait, then try one read")
     if args.live:
@@ -625,7 +632,7 @@ def drift(s, args):
     if not args.live:
         if args.record: raise CliError("--record needs --live", 2)
         try: keys = json.loads(DRIFT_SHAPE.read_text())["keys"]
-        except (OSError, ValueError, KeyError): raise CliError("docs/drift-shape.json missing or unreadable", 1)
+        except (OSError, ValueError, KeyError): raise CliError("docs/drift-shape.json missing or unreadable", 1) from None
         if not keys or not INVENTORY: raise CliError("docs/drift-shape.json or docs/inventory.tsv is empty: nothing to check", 1)
         mapped = {n for r in INVENTORY for n in r[4].split(",") if n not in ("", "-")}
         commands = set(command_parsers()) - LOCAL_COMMANDS
@@ -1048,7 +1055,7 @@ def photo_add(s, args):
         if not os.path.isfile(f): raise CliError(f"photo not found: {f}", 2)
     if DRY:
         lid = args.id if str(args.id).isdigit() else later(args.id)
-        for n, f in enumerate(args.files, 1): preview(f"POST {GWS['classifieds']}/v3/ad-media/draft userId={s.uid} media={f}")
+        for f in args.files: preview(f"POST {GWS['classifieds']}/v3/ad-media/draft userId={s.uid} media={f}")
         images = [{"id": "<each existing image id>", "sorting": "<existing position>"}]
         images += [{"id": f"<media-{n}>", "sorting": f"<existing count + {n}>"} for n in range(1, len(args.files) + 1)]
         preview(f"PUT {GWS['classifieds']}/api/v1/classifieds/{lid}/media " + json.dumps({"media": {"images": images}}))
@@ -1228,7 +1235,7 @@ def attachment(path):
     mime = ATTACH_TYPES.get(os.path.splitext(path)[1].lower())
     if not mime: raise CliError(f"{path}: the chat accepts only {', '.join(sorted(set(ATTACH_TYPES.values())))}", 2)
     try: data = open(path, "rb").read()
-    except OSError as e: raise CliError(f"{path}: {e.strerror}", 2)
+    except OSError as e: raise CliError(f"{path}: {e.strerror}", 2) from None
     if not data: raise CliError(f"{path} is empty", 2)
     return os.path.basename(path), data, mime
 
@@ -1394,7 +1401,7 @@ def table_read(s, args):
 def gated_write(s, args):
     method, svc, path, _, body, _ = GATED[args.cmd]
     try: data = body(s, args) if body else (json.loads(args.data) if args.data else None)
-    except ValueError: raise CliError("--data is not valid JSON", 2)
+    except ValueError: raise CliError("--data is not valid JSON", 2) from None
     if args.cmd == "email-verify" and (not isinstance(data, dict) or not isinstance(data.get("token"), str) or not data["token"].strip()):
         raise CliError('email-verify needs a non-empty "token" in its stdin JSON object', 2)
     r = gw(s, method, svc, path.format(me=s.uid, id=path_id(getattr(args, "id", ""))), json=data, write=True)
@@ -1669,11 +1676,11 @@ def action(s, args):
         if me_hole is None: raise CliError(f"{args.cmd} needs {len(holes)} id(s) for {route}", 2)
         ids.insert(holes.index(me_hole), s.uid)
     if len(ids) != len(holes): raise CliError(f"{args.cmd} needs {len(holes)} id(s) for {route}", 2)
-    for i, v in zip(holes, ids): parts[i] = urllib.parse.quote(str(v), safe=",:")
+    for i, v in zip(holes, ids, strict=True): parts[i] = urllib.parse.quote(str(v), safe=",:")
     path, extra = "/" + "/".join(parts), query(args.param)
     if extra: path += "?" + urllib.parse.urlencode(extra, doseq=True)
     try: data = json.loads(args.data) if args.data else None
-    except ValueError: raise CliError("--data is not valid JSON", 2)
+    except ValueError: raise CliError("--data is not valid JSON", 2) from None
     if method == "GET" and mode == "live": return out(gw(s, "GET", svc, path))
     if method == "GET": raise CliError(f"{args.cmd} is not a proven read; it has no executable form", 2)
     form = route.endswith("/contactarAnunciante.php")  # the contact form of an ad without chat (`contactable` false in `item`)
@@ -1761,7 +1768,7 @@ def fail(e):
     if wrote is None: e.code, e.hint = 6, "not confirmed, the write may have landed: " + ("wait for the cool-down (`milanuncios doctor` shows it), then " if e.code == 5 else "") + "read it back (`milanuncios listing show ID`, `milanuncios listings` after a create, or `milanuncios chat ID`) before repeating anything"
     if JSON:
         code = "upstream" if wrote is None else e.outcome or SLUG.get(e.code, "error")
-        emit(ok=False, outcome="unconfirmed" if wrote is None else code, exit_code=e.code, error={"code": code, "message": redact_text(str(e)), "retryable": code == "upstream_error" and not STAGES and (e.http is None or e.http >= 500 or e.http == 408), "write_happened": "unknown" if wrote is None else wrote, "writes": STAGES or None,
+        emit(ok=False, outcome="unconfirmed" if wrote is None else code, exit_code=e.code, error={"code": code, "message": redact_text(str(e)), "retryable": code == "busy" or code == "upstream_error" and not STAGES and (e.http is None or e.http >= 500 or e.http == 408), "write_happened": "unknown" if wrote is None else wrote, "writes": STAGES or None,
                                                              "next_step": e.hint or NEXT_STEP.get(e.code),
                                                              "http": e.http, "hint": e.hint})
     else: print(redact_text(f"error: {e}") + (f"\nhint: {e.hint}" if e.hint else ""), file=sys.stderr)
@@ -1803,7 +1810,7 @@ def main():
         return fail(CliError(f"unexpected response shape or input ({type(e).__name__}: {e})", 1, hint="run with the raw `request` command to inspect"))
     except KeyboardInterrupt:
         return fail(CliError("interrupted", 1, hint="run the command again"))
-    except Exception as e:  # no raw traceback: its message can carry a response body
+    except Exception as e:  # noqa: BLE001 - no raw traceback: its message can carry a response body
         return fail(CliError(f"{type(e).__name__}: {e}", 1))
 
 

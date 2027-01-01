@@ -325,3 +325,18 @@ def test_live_request_refused_outside_a_mise_install(cli, monkeypatch, capsys):
     with pytest.raises(NotInstalled), cli.pace():
         cli.requests.get("https://example.invalid")
     assert cli.calls == [] and "not from a mise install" in capsys.readouterr().err
+
+
+def test_every_request_is_counted_and_a_full_count_says_busy_and_sends_nothing(tmp_path, capsys, monkeypatch):
+    calls = []
+    cli = load(calls)
+    sent = []
+    session = types.SimpleNamespace(uid=None, request=lambda method, url, **kw: sent.append(url) or Resp())
+    assert cli.send(session, "GET", "https://example.invalid/x") == {}
+    assert len(json.loads((tmp_path / "counts/milanuncios.json").read_text())) == len(sent) == 1
+    (tmp_path / "caps.json").write_text(json.dumps({"milanuncios": {"hour": 1}}))
+    with pytest.raises(cli.CliError) as stop:
+        cli.send(session, "GET", "https://example.invalid/x")
+    assert (stop.value.code, stop.value.outcome, len(sent)) == (5, "busy", 1)
+    cli.STAGES.append({"request": "POST x", "landed": True})  # a write has left: the read that proves it goes
+    assert cli.send(session, "GET", "https://example.invalid/x") == {} and len(sent) == 2
